@@ -1,0 +1,452 @@
+{
+  "minecraft": {
+    "label": "Minecraft",
+    "category": "gaming",
+    "accent": "#62B47A"
+  },
+  "fragment": {
+    "label": "Fragment",
+    "category": "web3_crypto",
+    "accent": "#2AABEE"
+  },
+  "nexusmods": {
+    "label": "Nexus Mods",
+    "category": "design_modding",
+    "accent": "#DA8E35"
+  },
+  "picsart": {
+    "label": "Picsart",
+    "category": "creative_art",
+    "accent": "#FF3C85"
+  },
+  "periscope": {
+    "label": "Periscope",
+    "category": "video_streaming",
+    "accent": "#40A4C4"
+  },
+  "imgur": {
+    "label": "Imgur",
+    "category": "creative_art",
+    "accent": "#1BB76E"
+  },
+  "geocaching": {
+    "label": "Geocaching",
+    "category": "misc",
+    "accent": "#02874D"
+  },
+  "codesnippetwiki": {
+    "label": "Code Snippet Wiki",
+    "category": "tech_dev",
+    "accent": "#8a8a8a"
+  },
+  "haloinfinite": {
+    "label": "Halo Infinite",
+    "category": "gaming",
+    "accent": "#1E7B3C"
+  },
+  "metawikiwikimedia": {
+    "label": "Wikimedia Meta-Wiki",
+    "category": "writing_reading",
+    "accent": "#339966"
+  },
+  "archiveorg": {
+    "label": "Archive.org",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "replit": {
+    "label": "Replit",
+    "category": "tech_dev",
+    "accent": "#F26207"
+  },
+  "imageshack": {
+    "label": "ImageShack",
+    "category": "creative_art",
+    "accent": "#2D8FD5"
+  },
+  "audiojungle": {
+    "label": "AudioJungle",
+    "category": "music_audio",
+    "accent": "#82B541"
+  },
+  "codecanyon": {
+    "label": "CodeCanyon",
+    "category": "tech_dev",
+    "accent": "#82B541"
+  },
+  "themeforest": {
+    "label": "ThemeForest",
+    "category": "design_modding",
+    "accent": "#82B541"
+  },
+  "suno": {
+    "label": "Suno",
+    "category": "music_audio",
+    "accent": "#FFFFFF"
+  },
+  "pokemon_showdown": {
+    "label": "Pok\u00e9mon Showdown",
+    "category": "gaming",
+    "accent": "#E3350D"
+  },
+  "pastebin": {
+    "label": "Pastebin",
+    "category": "tech_dev",
+    "accent": "#02456C"
+  },
+  "fivem_forum": {
+    "label": "FiveM Forum",
+    "category": "gaming",
+    "accent": "#F40552"
+  },
+  "rsi": {
+    "label": "Roberts Space Industries",
+    "category": "gaming",
+    "accent": "#1C9DDB"
+  },
+  "memrise": {
+    "label": "Memrise",
+    "category": "writing_reading",
+    "accent": "#FFBE0B"
+  },
+  "etoro": {
+    "label": "eToro",
+    "category": "commerce_finance",
+    "accent": "#13C636"
+  },
+  "myfitnesspal": {
+    "label": "MyFitnessPal",
+    "category": "misc",
+    "accent": "#0072CE"
+  },
+  "discogs": {
+    "label": "Discogs",
+    "category": "music_audio",
+    "accent": "#8a8a8a"
+  },
+  "bandlab": {
+    "label": "BandLab",
+    "category": "music_audio",
+    "accent": "#F12C18"
+  },
+  "wordpressorg": {
+    "label": "WordPress.org",
+    "category": "writing_reading",
+    "accent": "#21759B"
+  },
+  "hevy": {
+    "label": "Hevy",
+    "category": "misc",
+    "accent": "#1E88E5"
+  },
+  "nitrotype": {
+    "label": "Nitro Type",
+    "category": "gaming",
+    "accent": "#D62F3A"
+  },
+  "grailed": {
+    "label": "Grailed",
+    "category": "commerce_finance",
+    "accent": "#8a8a8a"
+  },
+  "tmdb": {
+    "label": "TMDB",
+    "category": "writing_reading",
+    "accent": "#01B4E4"
+  },
+  "ifttt": {
+    "label": "IFTTT",
+    "category": "tech_dev",
+    "accent": "#8a8a8a"
+  },
+  "matrix": {
+    "label": "Matrix",
+    "category": "social_identity",
+    "accent": "#0DBD8B"
+  },
+  "wordpress": {
+    "label": "WordPress",
+    "category": "writing_reading",
+    "accent": "#21759B"
+  },
+  "virustotal": {
+    "label": "VirusTotal",
+    "category": "tech_dev",
+    "accent": "#394EFF"
+  },
+  "wanderlog": {
+    "label": "Wanderlog",
+    "category": "misc",
+    "accent": "#F76B4D"
+  },
+  "inaturalist": {
+    "label": "iNaturalist",
+    "category": "misc",
+    "accent": "#74AC00"
+  },
+  "codecademy": {
+    "label": "Codecademy",
+    "category": "tech_dev",
+    "accent": "#3A10E5"
+  },
+  "tellonym": {
+    "label": "Tellonym",
+    "category": "social_identity",
+    "accent": "#FF3B5C"
+  },
+  "gaia_online": {
+    "label": "Gaia Online",
+    "category": "gaming",
+    "accent": "#6A8FC7"
+  },
+  "ngl": {
+    "label": "NGL",
+    "category": "social_identity",
+    "accent": "#EC1187"
+  },
+  "gamejolt": {
+    "label": "Game Jolt",
+    "category": "gaming",
+    "accent": "#CCFF00"
+  },
+  "pikabu": {
+    "label": "Pikabu",
+    "category": "major_social",
+    "accent": "#8AC858"
+  },
+  "calendly": {
+    "label": "Calendly",
+    "category": "misc",
+    "accent": "#006BFF"
+  },
+  "weebly": {
+    "label": "Weebly",
+    "category": "identity_bio",
+    "accent": "#2990EA"
+  },
+  "habbocom": {
+    "label": "Habbo",
+    "category": "gaming",
+    "accent": "#F6A800"
+  },
+  "donationalerts": {
+    "label": "DonationAlerts",
+    "category": "video_streaming",
+    "accent": "#F57507"
+  },
+  "monkeytype": {
+    "label": "Monkeytype",
+    "category": "gaming",
+    "accent": "#E2B714"
+  },
+  "parler": {
+    "label": "Parler",
+    "category": "social_identity",
+    "accent": "#BE1F2E"
+  },
+  "polymarket": {
+    "label": "Polymarket",
+    "category": "web3_crypto",
+    "accent": "#2E5CFF"
+  },
+  "tetrio": {
+    "label": "TETR.IO",
+    "category": "gaming",
+    "accent": "#9C4DFF"
+  },
+  "kaskus": {
+    "label": "Kaskus",
+    "category": "major_social",
+    "accent": "#1998ED"
+  },
+  "audiomack": {
+    "label": "Audiomack",
+    "category": "music_audio",
+    "accent": "#FFA200"
+  },
+  "mixlr": {
+    "label": "Mixlr",
+    "category": "music_audio",
+    "accent": "#FF5A5F"
+  },
+  "streamelements": {
+    "label": "StreamElements",
+    "category": "video_streaming",
+    "accent": "#5A5AE6"
+  },
+  "topcoder": {
+    "label": "Topcoder",
+    "category": "tech_dev",
+    "accent": "#0AB88A"
+  },
+  "metacritic": {
+    "label": "Metacritic",
+    "category": "writing_reading",
+    "accent": "#FFCC34"
+  },
+  "ao3": {
+    "label": "Archive of Our Own",
+    "category": "writing_reading",
+    "accent": "#990000"
+  },
+  "civitai": {
+    "label": "Civitai",
+    "category": "creative_art",
+    "accent": "#228BE6"
+  },
+  "hive": {
+    "label": "Hive",
+    "category": "web3_crypto",
+    "accent": "#E31337"
+  },
+  "creativemarket": {
+    "label": "Creative Market",
+    "category": "design_modding",
+    "accent": "#1EB346"
+  },
+  "zotero": {
+    "label": "Zotero",
+    "category": "writing_reading",
+    "accent": "#CC2936"
+  },
+  "bible": {
+    "label": "Bible.com",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "buzzfeed": {
+    "label": "BuzzFeed",
+    "category": "writing_reading",
+    "accent": "#EE3322"
+  },
+  "warriorforum": {
+    "label": "Warrior Forum",
+    "category": "commerce_finance",
+    "accent": "#1E73BE"
+  },
+  "vero": {
+    "label": "VERO",
+    "category": "social_identity",
+    "accent": "#00CCBC"
+  },
+  "interpals": {
+    "label": "InterPals",
+    "category": "social_identity",
+    "accent": "#4E8BC4"
+  },
+  "myinstants": {
+    "label": "MyInstants",
+    "category": "music_audio",
+    "accent": "#8a8a8a"
+  },
+  "aparat": {
+    "label": "Aparat",
+    "category": "video_streaming",
+    "accent": "#ED145B"
+  },
+  "artbreeder": {
+    "label": "Artbreeder",
+    "category": "creative_art",
+    "accent": "#8a8a8a"
+  },
+  "hackerone": {
+    "label": "HackerOne",
+    "category": "tech_dev",
+    "accent": "#494649"
+  },
+  "livelib": {
+    "label": "LiveLib",
+    "category": "writing_reading",
+    "accent": "#E94B35"
+  },
+  "boardgamegeek": {
+    "label": "BoardGameGeek",
+    "category": "gaming",
+    "accent": "#FF5100"
+  },
+  "librarything": {
+    "label": "LibraryThing",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "shoppy": {
+    "label": "Shoppy",
+    "category": "commerce_finance",
+    "accent": "#8a8a8a"
+  },
+  "anaconda": {
+    "label": "Anaconda",
+    "category": "tech_dev",
+    "accent": "#44A833"
+  },
+  "arduinoprojecthub": {
+    "label": "Arduino Project Hub",
+    "category": "tech_dev",
+    "accent": "#00979D"
+  },
+  "insanejournal": {
+    "label": "InsaneJournal",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "crowdin": {
+    "label": "Crowdin",
+    "category": "tech_dev",
+    "accent": "#2E3340"
+  },
+  "boosty": {
+    "label": "Boosty",
+    "category": "crowdfunding_celeb",
+    "accent": "#F15F2C"
+  },
+  "musicbrainz": {
+    "label": "MusicBrainz",
+    "category": "music_audio",
+    "accent": "#BA478F"
+  },
+  "typeracer": {
+    "label": "TypeRacer",
+    "category": "gaming",
+    "accent": "#8a8a8a"
+  },
+  "linkme": {
+    "label": "LinkMe",
+    "category": "identity_bio",
+    "accent": "#8a8a8a"
+  },
+  "filmweb": {
+    "label": "Filmweb",
+    "category": "writing_reading",
+    "accent": "#FFC200"
+  },
+  "wikidot": {
+    "label": "Wikidot",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "likee": {
+    "label": "Likee",
+    "category": "video_streaming",
+    "accent": "#FF2D55"
+  },
+  "stackblitz": {
+    "label": "StackBlitz",
+    "category": "tech_dev",
+    "accent": "#1389FD"
+  },
+  "hatena": {
+    "label": "Hatena",
+    "category": "writing_reading",
+    "accent": "#00A4DE"
+  },
+  "wikipedia": {
+    "label": "Wikipedia",
+    "category": "writing_reading",
+    "accent": "#8a8a8a"
+  },
+  "urbandictionary": {
+    "label": "Urban Dictionary",
+    "category": "writing_reading",
+    "accent": "#134FE6"
+  }
+}

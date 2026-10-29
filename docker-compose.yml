@@ -1,0 +1,29 @@
+version: "3.8"
+
+services:
+  fraudtrace:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: fraudtrace_agent
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - APP_ENV=production
+      - DATABASE_URL=sqlite:////app/data/fraudtrace.db
+      - LLM_PROVIDER=gemini
+      - SEARCH_PROVIDER=manual
+      - ENABLE_OPTIONAL_TOOLS=false
+      - RETENTION_DAYS=30
+    volumes:
+      - fraudtrace_data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  fraudtrace_data:
+    driver: local

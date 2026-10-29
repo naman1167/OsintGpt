@@ -1,0 +1,136 @@
+{% extends "base.html" %}
+
+{% block title %}Dashboard - FraudTrace OSINT{% endblock %}
+
+{% block content %}
+<div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 2rem;">
+    <div>
+        <h1 style="font-size: 2rem;">Investigation Cockpit</h1>
+        <p style="color: var(--text-muted);">Manage defensive cases and track evidence collections.</p>
+    </div>
+    <a href="/cases/new" class="btn btn-primary">
+        + Create New Case
+    </a>
+</div>
+
+<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1.5rem; margin-bottom: 2rem;">
+    <div class="card" style="margin-bottom: 0;">
+        <h3 style="color: var(--text-muted); font-size: 0.85rem; text-transform: uppercase;">Total Active Cases</h3>
+        <p style="font-size: 2.2rem; font-weight: 800; color: var(--primary); margin-top: 0.5rem;">{{ cases|length }}</p>
+    </div>
+    <div class="card" style="margin-bottom: 0;">
+        <h3 style="color: var(--text-muted); font-size: 0.85rem; text-transform: uppercase;">Total Clues Tracked</h3>
+        <p style="font-size: 2.2rem; font-weight: 800; color: var(--accent-info); margin-top: 0.5rem;">
+            {% set count = namespace(value=0) %}
+            {% for c in cases %}
+                {% set count.value = count.value + c.inputs|length %}
+            {% endfor %}
+            {{ count.value }}
+        </p>
+    </div>
+    <div class="card" style="margin-bottom: 0;">
+        <h3 style="color: var(--text-muted); font-size: 0.85rem; text-transform: uppercase;">Evidence Items Logged</h3>
+        <p style="font-size: 2.2rem; font-weight: 800; color: var(--accent-success); margin-top: 0.5rem;">
+            {% set ev_count = namespace(value=0) %}
+            {% for c in cases %}
+                {% set ev_count.value = ev_count.value + c.evidence|length %}
+            {% endfor %}
+            {{ ev_count.value }}
+        </p>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="font-size: 1.3rem; margin-bottom: 1rem;">Active Investigation Cases</h2>
+    {% if not cases %}
+        <div style="text-align: center; padding: 3rem 1rem; color: var(--text-muted);">
+            <p style="margin-bottom: 1.5rem;">No active investigation cases found.</p>
+            <a href="/cases/new" class="btn btn-secondary">Get started by creating your first case</a>
+        </div>
+    {% else %}
+        <div style="overflow-x: auto;">
+            <table>
+                <thead>
+                    <tr>
+                        <th>Case Title</th>
+                        <th>Purpose</th>
+                        <th>Target Clues</th>
+                        <th>Evidence Leads</th>
+                        <th>Retention date</th>
+                        <th>Status</th>
+                        <th style="text-align: right;">Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for case in cases %}
+                        <tr>
+                            <td>
+                                <a href="/cases/{{ case.id }}" style="font-weight: 600;">{{ case.title }}</a>
+                            </td>
+                            <td><span style="font-size: 0.9rem; color: var(--text-muted);">{{ case.purpose }}</span></td>
+                            <td><span class="badge badge-info">{{ case.inputs|length }} Clues</span></td>
+                            <td><span class="badge badge-success">{{ case.evidence|length }} Leads</span></td>
+                            <td><span style="font-size: 0.85rem; color: var(--text-muted);">{{ case.retention_until.strftime('%Y-%m-%d') if case.retention_until else 'N/A' }}</span></td>
+                            <td>
+                                <span class="badge badge-success">{{ case.status }}</span>
+                            </td>
+                            <td style="text-align: right;">
+                                <a href="/cases/{{ case.id }}" class="btn btn-secondary" style="padding: 0.3rem 0.7rem; font-size: 0.8rem;">Open Cockpit</a>
+                            </td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endif %}
+</div>
+
+<div class="card">
+    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <h2 style="font-size: 1.3rem;">Modular OSINT Tool Adapters</h2>
+        <span class="badge badge-info">Zero Keys Required for Mock/Manual Mode</span>
+    </div>
+    <p style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 1rem;">
+        External tool adapters provide passive intelligence lookups on specific clues (IP, Email). All tools are strictly optional, disabled by default, and enforce privacy and rate budgets.
+    </p>
+    <div id="osint-tools-container" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1rem;">
+        <div style="padding: 1rem; border: 1px solid var(--border-color); border-radius: 8px; background: rgba(0,0,0,0.15);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                <strong style="color: var(--primary);">IPQuery Intelligence</strong>
+                <span class="badge badge-success">Low Risk</span>
+            </div>
+            <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem;">Passive public IPv4/IPv6 intelligence (ISP, ASN, approximate city/country, proxy flags).</p>
+            <div style="font-size: 0.75rem; color: var(--text-muted);">
+                <span>Inputs: <code>ip</code></span> | <a href="https://ipquery.io" target="_blank" style="color: var(--accent-info);">Documentation &rarr;</a>
+            </div>
+        </div>
+        <div style="padding: 1rem; border: 1px solid var(--border-color); border-radius: 8px; background: rgba(0,0,0,0.15);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                <strong style="color: var(--primary);">Hunter.io Email Verifier</strong>
+                <span class="badge badge-warning">Medium Risk</span>
+            </div>
+            <p style="font-size: 0.8rem; color: var(--text-muted); margin-bottom: 0.5rem;">Public domain and SMTP deliverability verification (MX records, disposable check).</p>
+            <div style="font-size: 0.75rem; color: var(--text-muted);">
+                <span>Inputs: <code>email</code></span> | <a href="https://hunter.io/terms-of-service" target="_blank" style="color: var(--accent-info);">Terms of Service &rarr;</a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div class="card">
+    <h2 style="font-size: 1.3rem; margin-bottom: 1rem;">Recent Audit Activities</h2>
+    <div style="max-height: 250px; overflow-y: auto; background-color: rgba(0,0,0,0.2); padding: 1rem; border-radius: 8px; font-family: monospace; font-size: 0.85rem; border: 1px solid var(--border-color);">
+        {% if not audit_logs %}
+            <span style="color: var(--text-muted);">No audit events recorded yet.</span>
+        {% else %}
+            {% for log in audit_logs|reverse %}
+                <div style="margin-bottom: 0.5rem; display: flex; gap: 1rem;">
+                    <span style="color: var(--accent-info);">[{{ log.timestamp.strftime('%Y-%m-%d %H:%M:%S') }}]</span>
+                    <span style="color: var(--primary); font-weight: 600;">{{ log.action.upper() }}</span>
+                    <span style="color: var(--text-main);">{{ log.details }}</span>
+                </div>
+            {% endfor %}
+        {% endif %}
+    </div>
+</div>
+{% endblock %}

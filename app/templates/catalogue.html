@@ -1,0 +1,153 @@
+{% extends "base.html" %}
+
+{% block title %}Integrated OSINT Tools & Capabilities — OsintGpt{% endblock %}
+
+{% block content %}
+<div style="max-width: 1280px; margin: 0 auto;">
+
+    <!-- Terminal Breadcrumb & Header -->
+    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 2rem; flex-wrap: wrap; gap: 1rem;">
+        <div>
+            <div style="font-family: var(--font-mono); font-size: 0.75rem; color: var(--text-dim); letter-spacing: 1.5px; margin-bottom: 0.5rem;">
+                // OSINT_GPT // TOOL_REGISTRY // VERIFIED_ADAPTERS_ONLY
+            </div>
+            <h1 style="font-size: 2.2rem; color: var(--text-terminal); text-shadow: 0 0 15px var(--primary-glow); display: flex; align-items: center; gap: 0.75rem;">
+                <span style="color: var(--accent-info); font-size: 1.8rem;">[#]</span> Integrated OSINT Tools
+            </h1>
+            <p style="color: var(--text-muted); font-size: 0.95rem; margin-top: 0.3rem;">
+                Active, verified, and operational tool adapters registered in the local execution engine.
+            </p>
+        </div>
+        <div style="display: flex; gap: 0.6rem; align-items: center; flex-wrap: wrap;">
+            <span class="badge badge-success" style="padding: 0.45rem 0.85rem; font-size: 0.82rem;">
+                ⚡ {{ entries|length }} Active Integrated Adapters
+            </span>
+            <a href="/chat" class="btn btn-primary" style="font-size: 0.82rem; padding: 0.45rem 1rem;">
+                💬 Launch AI Chat Agent
+            </a>
+        </div>
+    </div>
+
+    <!-- Safety & Architecture Banner -->
+    <div class="card" style="background: rgba(0, 0, 0, 0.4); border-left: 3px solid var(--primary); margin-bottom: 2rem; padding: 1.15rem 1.4rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.4rem; flex-wrap: wrap; gap: 0.5rem;">
+            <h3 style="font-size: 0.95rem; color: var(--primary); font-family: var(--font-mono); display: flex; align-items: center; gap: 0.5rem;">
+                <span>🛡️</span> Verified Local-First Execution Architecture
+            </h3>
+            <span class="badge badge-success" style="font-size: 0.68rem;">Strictly Public Sources</span>
+        </div>
+        <p style="font-size: 0.84rem; color: var(--text-muted); line-height: 1.6;">
+            All tools displayed below are <strong>fully integrated and executable</strong> via our local adapter layer. They adhere to strict safety boundaries: zero credential theft, rate limit caps, safe regex sanitization, and explicit investigator gates for phone scans.
+        </p>
+    </div>
+
+    <!-- Filters Card -->
+    <div class="card" style="margin-bottom: 2rem;">
+        <h3 style="font-size: 1rem; margin-bottom: 1rem; color: var(--text-terminal); font-family: var(--font-mono);">
+            // FILTER INTEGRATED TOOLS
+        </h3>
+        <form method="GET" action="/catalogue" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 1rem;">
+            <div>
+                <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 0.35rem; font-family: var(--font-mono);">Category</label>
+                <select name="category" class="form-control" onchange="this.form.submit()">
+                    <option value="">All Categories ({{ categories|length }})</option>
+                    {% for cat in categories %}
+                        <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ cat }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div>
+                <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 0.35rem; font-family: var(--font-mono);">Risk Level</label>
+                <select name="risk_level" class="form-control" onchange="this.form.submit()">
+                    <option value="">All Risk Levels</option>
+                    <option value="low" {% if selected_risk_level == 'low' %}selected{% endif %}>Low Risk</option>
+                    <option value="medium" {% if selected_risk_level == 'medium' %}selected{% endif %}>Medium Risk (Confirmation Required)</option>
+                    <option value="high" {% if selected_risk_level == 'high' %}selected{% endif %}>High Risk</option>
+                </select>
+            </div>
+            <div>
+                <label style="font-size: 0.78rem; color: var(--text-muted); display: block; margin-bottom: 0.35rem; font-family: var(--font-mono);">Cost / Tier</label>
+                <select name="free_tier_status" class="form-control" onchange="this.form.submit()">
+                    <option value="">All Cost Tiers</option>
+                    <option value="self_hosted" {% if selected_free_tier == 'self_hosted' %}selected{% endif %}>Self-Hosted / Local</option>
+                    <option value="free" {% if selected_free_tier == 'free' %}selected{% endif %}>Free Public</option>
+                    <option value="free_tier" {% if selected_free_tier == 'free_tier' %}selected{% endif %}>Free Tier / Quota</option>
+                    <option value="paid" {% if selected_free_tier == 'paid' %}selected{% endif %}>Paid / Subscription</option>
+                </select>
+            </div>
+            <div style="display: flex; align-items: flex-end; gap: 0.5rem;">
+                <a href="/catalogue" class="btn btn-secondary" style="width: 100%; text-align: center; padding: 0.65rem; font-size: 0.8rem;">Reset Filters</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- Tools Grid -->
+    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(350px, 1fr)); gap: 1.5rem;">
+        {% for tool in entries %}
+            <div class="card" style="margin-bottom: 0; display: flex; flex-direction: column; justify-content: space-between; border-left: 3px solid var(--primary);">
+                <div>
+                    <!-- Card Header -->
+                    <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 0.75rem; gap: 0.5rem;">
+                        <div>
+                            <h3 style="font-size: 1.15rem; color: #ffffff; font-family: var(--font-mono);">{{ tool.display_name }}</h3>
+                            <span style="font-size: 0.72rem; color: var(--text-muted); text-transform: uppercase; font-weight: 600; font-family: var(--font-mono); letter-spacing: 0.5px;">{{ tool.category }}</span>
+                        </div>
+                        <div>
+                            <span class="badge badge-success" style="font-size: 0.7rem;">Verified Adapter</span>
+                        </div>
+                    </div>
+
+                    <!-- Description -->
+                    <p style="font-size: 0.85rem; color: var(--text-main); margin-bottom: 1rem; line-height: 1.5;">{{ tool.description }}</p>
+
+                    <!-- Input / Output Tags -->
+                    <div style="margin-bottom: 0.85rem; display: flex; flex-wrap: wrap; gap: 0.35rem;">
+                        {% for inp in tool.input_types %}
+                            <span class="badge badge-neutral" style="font-size: 0.68rem;">Input: {{ inp }}</span>
+                        {% endfor %}
+                        {% for out in tool.output_types %}
+                            <span class="badge badge-info" style="font-size: 0.68rem;">Output: {{ out }}</span>
+                        {% endfor %}
+                    </div>
+
+                    <!-- Operational Specs Box -->
+                    <div style="padding: 0.75rem 0.9rem; border-radius: 6px; background: rgba(0, 0, 0, 0.4); font-size: 0.78rem; margin-bottom: 1rem; border: 1px solid var(--border-color); font-family: var(--font-mono);">
+                        <div style="margin-bottom: 0.3rem;">
+                            <strong style="color: var(--text-muted);">Risk Level:</strong> 
+                            {% if tool.risk_level == 'low' %}
+                                <span style="color: var(--accent-success); font-weight: 600;">Low Risk</span>
+                            {% elif tool.risk_level == 'medium' %}
+                                <span style="color: var(--accent-warning); font-weight: 600;">Medium Risk (Confirmation Required)</span>
+                            {% else %}
+                                <span style="color: var(--accent-danger); font-weight: 600;">High Risk (Restricted)</span>
+                            {% endif %}
+                        </div>
+                        <div style="margin-bottom: 0.3rem;">
+                            <strong style="color: var(--text-muted);">Tier / License:</strong> 
+                            <span style="color: var(--text-code);">{{ tool.free_tier_status|replace('_', ' ')|capitalize }} ({{ tool.license }})</span>
+                        </div>
+                        <div>
+                            <strong style="color: var(--text-muted);">Notes:</strong> 
+                            <span style="color: var(--text-main);">{{ tool.notes }}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Footer Links -->
+                <div style="display: flex; gap: 0.85rem; font-size: 0.78rem; border-top: 1px solid rgba(0, 255, 102, 0.12); padding-top: 0.75rem; flex-wrap: wrap; font-family: var(--font-mono);">
+                    {% if tool.official_documentation_url %}
+                        <a href="{{ tool.official_documentation_url }}" target="_blank" rel="noopener noreferrer" style="color: var(--accent-info);">Documentation &rarr;</a>
+                    {% endif %}
+                    {% if tool.repository_url %}
+                        <a href="{{ tool.repository_url }}" target="_blank" rel="noopener noreferrer" style="color: var(--text-muted);">Repository &rarr;</a>
+                    {% endif %}
+                    {% if tool.terms_url %}
+                        <a href="{{ tool.terms_url }}" target="_blank" rel="noopener noreferrer" style="color: var(--text-muted);">Terms &rarr;</a>
+                    {% endif %}
+                </div>
+            </div>
+        {% endfor %}
+    </div>
+
+</div>
+{% endblock %}

@@ -1,0 +1,57 @@
+{% extends "base.html" %}
+
+{% block title %}Create New Case - FraudTrace OSINT{% endblock %}
+
+{% block content %}
+<div style="max-width: 700px; margin: 0 auto;">
+    <div style="margin-bottom: 1.5rem;">
+        <a href="/dashboard" style="font-size: 0.9rem; color: var(--text-muted);">&larr; Back to Cockpit</a>
+        <h1 style="font-size: 2rem; margin-top: 0.5rem;">Initialize Case Profile</h1>
+    </div>
+
+    <div class="card">
+        <form action="/cases/new" method="POST">
+            <div class="form-group">
+                <label for="title">Case Title / Reference ID</label>
+                <input type="text" id="title" name="title" class="form-control" placeholder="e.g. Incident #4912 - Impersonation Report" required>
+            </div>
+
+            <div class="form-group">
+                <label for="purpose">Investigative Lawful Purpose</label>
+                <select name="purpose" id="purpose" class="form-control" required>
+                    <option value="" disabled selected>-- Select your lawful purpose --</option>
+                    <option value="Victim Consent Investigation">Fraud Victim Consent Investigation</option>
+                    <option value="Academic Cybersecurity Lab">Academic Cybersecurity Research (Synthetic Case)</option>
+                    <option value="Authorized Incident Response">Incident Response (Threat Intelligence)</option>
+                    <option value="Small T&S Case Audit">Trust & Safety Platform Audit</option>
+                </select>
+            </div>
+
+            <div class="form-group">
+                <label for="notes">Notes / Scope Context</label>
+                <textarea id="notes" name="notes" class="form-control" placeholder="Identify the victim's claim, target usernames, and platforms involved. Do not paste user credentials or passwords."></textarea>
+            </div>
+
+            <div class="form-group">
+                <label for="retention_days">Data Retention Limit (Days)</label>
+                <input type="number" id="retention_days" name="retention_days" class="form-control" value="30" min="1" max="365">
+                <small style="color: var(--text-muted); font-size: 0.8rem; margin-top: 0.25rem; display: block;">After this time, all locally stored cache and reports will be flagged for automatic cleanup.</small>
+            </div>
+
+            <div class="form-group" style="background-color: rgba(245, 158, 11, 0.04); padding: 1rem; border-radius: 8px; border: 1px solid rgba(245, 158, 11, 0.2);">
+                <label class="checkbox-label" style="align-items: flex-start;">
+                    <input type="checkbox" name="authorization_acknowledged" value="true" required style="margin-top: 0.2rem;">
+                    <span style="font-size: 0.875rem; color: var(--text-main);">
+                        <strong>I authorize this investigation:</strong> I confirm that I hold lawful authority to lookup OSINT records for the target input values, and I acknowledge that no private access or fake persona creation will occur.
+                    </span>
+                </label>
+            </div>
+
+            <div style="display: flex; justify-content: flex-end; gap: 1rem; margin-top: 2rem;">
+                <a href="/dashboard" class="btn btn-secondary">Cancel</a>
+                <button type="submit" class="btn btn-primary">Initialize Case</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endblock %}

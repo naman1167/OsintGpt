@@ -1,0 +1,60 @@
+version: '3.8'
+
+services:
+  mongodb:
+    image: mongo:7.0
+    restart: unless-stopped
+    ports:
+      # Bound strictly to localhost for security
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongo_data:/data/db
+    networks:
+      - opentrace_internal
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      - ENVIRONMENT=docker
+      - HOST=0.0.0.0
+      - PORT=8000
+      - MONGODB_URI=mongodb://mongodb:27017
+      - MONGODB_DATABASE=opentrace
+      - FRONTEND_ORIGIN=http://localhost:5173
+      - LOCAL_ADMIN_TOKEN=${LOCAL_ADMIN_TOKEN:-opentrace-local-dev-token-2026}
+      - VIRUSTOTAL_API_KEY=${VIRUSTOTAL_API_KEY:-}
+      - URLSCAN_API_KEY=${URLSCAN_API_KEY:-}
+    ports:
+      # Bound strictly to localhost
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      - mongodb
+    volumes:
+      - backend_uploads:/app/uploads
+    networks:
+      - opentrace_internal
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      # Bound strictly to localhost
+      - "127.0.0.1:5173:80"
+    depends_on:
+      - backend
+    networks:
+      - opentrace_internal
+
+volumes:
+  mongo_data:
+  backend_uploads:
+
+networks:
+  opentrace_internal:
+    driver: bridge
+    # Internal docker network with zero public routing

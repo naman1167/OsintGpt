@@ -1,0 +1,530 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}OsintGpt — AI OSINT Engine{% endblock %}</title>
+    <!-- Google Fonts Fira Code & Inter -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        /* ==========================================================
+           OsintGpt — Black & Neon Green Matrix Cyber Design System
+           ========================================================== */
+        :root {
+            color-scheme: dark;
+            /* Backgrounds — Matrix Jet Black */
+            --bg-dark: #000000;
+            --bg-sidebar: #050806;
+            --bg-panel: #090e0b;
+            --bg-card: #0c120e;
+            --bg-card-hover: #101913;
+            --bg-input: #050806;
+            --bg-hover: rgba(0, 255, 102, 0.06);
+
+            /* Borders — Glowing Matrix Green */
+            --border-color: rgba(0, 255, 102, 0.18);
+            --border-hover: rgba(0, 255, 102, 0.4);
+            --border-focus: #00ff66;
+
+            /* Core Green & Neon Accents */
+            --primary: #00ff66;
+            --primary-hover: #10b981;
+            --primary-glow: rgba(0, 255, 102, 0.25);
+
+            /* Typography Colors */
+            --text-main: #f0fdf4;
+            --text-terminal: #00ff66;
+            --text-muted: #70e098;
+            --text-dim: #2d6642;
+            --text-code: #00ffcc;
+
+            /* Cyber Status Accents */
+            --accent-success: #00ff66;
+            --accent-info: #00ffcc;
+            --accent-warning: #ffb700;
+            --accent-danger: #ff3355;
+            --accent-neutral: #1f3829;
+
+            /* Typography */
+            --font-body: 'Fira Code', 'Inter', monospace;
+            --font-mono: 'Fira Code', monospace;
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: var(--font-body);
+            background-color: var(--bg-dark);
+            color: var(--text-main);
+            line-height: 1.6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        /* Custom Scrollbars */
+        ::-webkit-scrollbar { width: 6px; height: 6px; }
+        ::-webkit-scrollbar-track { background: #000; }
+        ::-webkit-scrollbar-thumb { background: #00ff6633; border-radius: 3px; }
+        ::-webkit-scrollbar-thumb:hover { background: #00ff6677; }
+
+        h1, h2, h3, h4, h5, h6 {
+            font-family: var(--font-mono);
+            font-weight: 700;
+            color: var(--text-terminal);
+            letter-spacing: -0.02em;
+        }
+
+        a {
+            color: var(--primary);
+            text-decoration: none;
+            transition: all 0.2s ease;
+        }
+
+        a:hover {
+            color: var(--text-code);
+            text-shadow: 0 0 8px var(--primary-glow);
+        }
+
+        header {
+            background-color: rgba(5, 8, 6, 0.95);
+            border-bottom: 1px solid var(--border-color);
+            backdrop-filter: blur(12px);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+            box-shadow: 0 4px 20px rgba(0, 255, 102, 0.05);
+        }
+
+        .nav-container {
+            max-width: 1280px;
+            margin: 0 auto;
+            padding: 0.85rem 1.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 1rem;
+        }
+
+        .logo-group {
+            display: flex;
+            align-items: center;
+            gap: 0.75rem;
+            text-decoration: none;
+        }
+
+        .logo-icon {
+            background: #000;
+            border: 1px solid var(--primary);
+            width: 34px;
+            height: 34px;
+            border-radius: 6px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            font-family: var(--font-mono);
+            font-weight: 800;
+            font-size: 0.9rem;
+            color: var(--primary);
+            box-shadow: 0 0 12px var(--primary-glow);
+            letter-spacing: 0.5px;
+        }
+
+        .logo-text-wrap {
+            display: flex;
+            flex-direction: column;
+        }
+
+        .logo-text {
+            font-family: var(--font-mono);
+            font-weight: 800;
+            font-size: 1.15rem;
+            color: #00ff66;
+            letter-spacing: 0.5px;
+            text-shadow: 0 0 10px rgba(0, 255, 102, 0.4);
+        }
+
+        .logo-tagline {
+            font-size: 0.65rem;
+            color: var(--text-muted);
+            letter-spacing: 1.5px;
+            font-weight: 600;
+        }
+
+        .nav-links {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            flex-wrap: wrap;
+        }
+
+        .nav-link {
+            color: var(--text-muted);
+            font-weight: 500;
+            font-size: 0.82rem;
+            padding: 0.45rem 0.85rem;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            display: inline-flex;
+            align-items: center;
+            gap: 0.4rem;
+            transition: all 0.2s ease;
+        }
+
+        .nav-link:hover, .nav-link.active {
+            color: var(--primary);
+            background-color: var(--bg-hover);
+            border-color: var(--border-color);
+            box-shadow: 0 0 10px rgba(0, 255, 102, 0.1);
+        }
+
+        .nav-link-cta {
+            background: rgba(0, 255, 102, 0.1);
+            border-color: var(--primary) !important;
+            color: var(--primary) !important;
+            font-weight: 700 !important;
+            box-shadow: 0 0 12px var(--primary-glow);
+        }
+
+        .nav-link-cta:hover {
+            background: var(--primary) !important;
+            color: #000000 !important;
+            box-shadow: 0 0 18px var(--primary-glow);
+        }
+
+        main {
+            flex: 1;
+            max-width: 1280px;
+            width: 100%;
+            margin: 0 auto;
+            padding: 2rem 1.5rem;
+        }
+
+        /* Cyber Cards */
+        .card {
+            background-color: var(--bg-card);
+            border: 1px solid var(--border-color);
+            border-radius: 10px;
+            padding: 1.5rem;
+            margin-bottom: 1.5rem;
+            box-shadow: 0 4px 20px rgba(0, 0, 0, 0.6);
+            transition: all 0.2s ease;
+            position: relative;
+        }
+
+        .card::before {
+            content: '';
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 1px;
+            background: linear-gradient(90deg, transparent, rgba(0, 255, 102, 0.3), transparent);
+        }
+
+        .card:hover {
+            border-color: var(--border-hover);
+            box-shadow: 0 6px 25px rgba(0, 255, 102, 0.08);
+        }
+
+        /* Buttons */
+        .btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0.6rem 1.2rem;
+            border-radius: 6px;
+            font-family: var(--font-mono);
+            font-weight: 600;
+            font-size: 0.85rem;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            border: 1px solid transparent;
+            gap: 0.5rem;
+            text-decoration: none;
+        }
+
+        .btn-primary {
+            background-color: var(--primary);
+            color: #000000;
+            border-color: var(--primary);
+            box-shadow: 0 0 14px var(--primary-glow);
+        }
+
+        .btn-primary:hover {
+            background-color: var(--text-code);
+            border-color: var(--text-code);
+            box-shadow: 0 0 20px rgba(0, 255, 204, 0.4);
+            transform: translateY(-1px);
+            color: #000000;
+        }
+
+        .btn-secondary {
+            background-color: #090e0b;
+            color: var(--text-terminal);
+            border: 1px solid var(--border-color);
+        }
+
+        .btn-secondary:hover {
+            background-color: var(--bg-hover);
+            border-color: var(--primary);
+            color: #00ff66;
+            box-shadow: 0 0 10px rgba(0, 255, 102, 0.25);
+        }
+
+        .btn-danger {
+            background-color: rgba(255, 51, 85, 0.15);
+            color: var(--accent-danger);
+            border: 1px solid var(--accent-danger);
+        }
+
+        .btn-danger:hover {
+            background-color: var(--accent-danger);
+            color: #ffffff;
+            box-shadow: 0 0 15px rgba(255, 51, 85, 0.4);
+        }
+
+        /* Badges */
+        .badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 0.25rem 0.55rem;
+            font-size: 0.72rem;
+            font-family: var(--font-mono);
+            font-weight: 600;
+            border-radius: 4px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+
+        .badge-success { background-color: rgba(0, 255, 102, 0.12); color: var(--accent-success); border: 1px solid rgba(0, 255, 102, 0.3); }
+        .badge-warning { background-color: rgba(255, 183, 0, 0.12); color: var(--accent-warning); border: 1px solid rgba(255, 183, 0, 0.3); }
+        .badge-danger { background-color: rgba(255, 51, 85, 0.12); color: var(--accent-danger); border: 1px solid rgba(255, 51, 85, 0.3); }
+        .badge-info { background-color: rgba(0, 255, 204, 0.12); color: var(--accent-info); border: 1px solid rgba(0, 255, 204, 0.3); }
+        .badge-neutral { background-color: rgba(31, 56, 41, 0.3); color: var(--text-muted); border: 1px solid rgba(0, 255, 102, 0.12); }
+
+        .banner-warning {
+            background-color: rgba(255, 183, 0, 0.08);
+            border: 1px solid rgba(255, 183, 0, 0.3);
+            color: var(--accent-warning);
+            padding: 0.75rem 1rem;
+            border-radius: 6px;
+            margin-bottom: 1rem;
+            font-size: 0.85rem;
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            font-family: var(--font-mono);
+        }
+
+        /* Forms styling */
+        .form-group {
+            margin-bottom: 1.25rem;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.4rem;
+            font-weight: 600;
+            color: var(--text-muted);
+            font-size: 0.82rem;
+            font-family: var(--font-mono);
+        }
+
+        .form-control {
+            width: 100%;
+            background-color: var(--bg-input);
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 0.7rem 0.9rem;
+            color: var(--text-main);
+            font-family: var(--font-mono);
+            font-size: 0.88rem;
+            transition: all 0.2s ease;
+        }
+
+        .form-control:focus {
+            outline: none;
+            border-color: var(--primary);
+            box-shadow: 0 0 12px var(--primary-glow);
+            background-color: #080d09;
+        }
+
+        select.form-control {
+            cursor: pointer;
+        }
+
+        select.form-control option {
+            background-color: #090e0b;
+            color: var(--text-main);
+        }
+
+        textarea.form-control {
+            resize: vertical;
+            min-height: 100px;
+        }
+
+        .checkbox-label {
+            display: flex;
+            align-items: center;
+            gap: 0.5rem;
+            cursor: pointer;
+            font-weight: 500;
+            font-size: 0.85rem;
+            color: var(--text-muted);
+        }
+
+        .checkbox-label input {
+            width: 16px;
+            height: 16px;
+            accent-color: var(--primary);
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-bottom: 1rem;
+            font-size: 0.85rem;
+        }
+
+        th, td {
+            padding: 0.85rem 1rem;
+            text-align: left;
+            border-bottom: 1px solid rgba(0, 255, 102, 0.1);
+        }
+
+        th {
+            font-weight: 600;
+            color: var(--text-terminal);
+            font-size: 0.75rem;
+            text-transform: uppercase;
+            letter-spacing: 1px;
+            background: rgba(0, 255, 102, 0.03);
+        }
+
+        tr:hover td {
+            background-color: var(--bg-hover);
+        }
+
+        code, pre {
+            font-family: var(--font-mono);
+            color: var(--text-code);
+            background: #050806;
+            border: 1px solid rgba(0, 255, 102, 0.15);
+            border-radius: 4px;
+            padding: 0.15rem 0.4rem;
+            font-size: 0.85em;
+        }
+
+        footer {
+            background-color: #030604;
+            border-top: 1px solid var(--border-color);
+            padding: 1.5rem;
+            text-align: center;
+            color: var(--text-muted);
+            font-size: 0.78rem;
+            margin-top: auto;
+            font-family: var(--font-mono);
+        }
+    </style>
+    {% block styles %}{% endblock %}
+</head>
+<body>
+    <header>
+        <div class="nav-container">
+            <a href="/chat" class="logo-group" aria-label="OsintGpt Home">
+                <div class="logo-icon" aria-hidden="true">OG</div>
+                <div class="logo-text-wrap">
+                    <div class="logo-text">OsintGpt</div>
+                    <div class="logo-tagline">AI OSINT ENGINE</div>
+                </div>
+            </a>
+            <div id="provider-status-badge" style="font-size: 0.75rem; font-family: var(--font-mono); padding: 0.3rem 0.75rem; border-radius: 4px; background: #050806; border: 1px solid var(--border-color); display: flex; align-items: center; gap: 0.5rem; transition: all 0.3s ease;">
+                <span style="color: var(--text-muted); font-weight: 500;">SEARCH:</span>
+                <span id="active-provider-name" style="font-weight: 700; color: var(--primary);">LOADING...</span>
+                <span id="provider-quota-info" style="color: var(--text-muted); font-size: 0.72rem;"></span>
+            </div>
+            <nav class="nav-links">
+                <a href="/chat" class="nav-link nav-link-cta">💬 AI Agent Chat</a>
+                <a href="/dashboard" class="nav-link">📊 Cases Dashboard</a>
+                <a href="/catalogue" class="nav-link">🗂️ Tool Catalogue</a>
+                <a href="/cases/new" class="nav-link">➕ New Case</a>
+                <a href="/help" class="nav-link">❓ Safety & Help</a>
+            </nav>
+        </div>
+    </header>
+
+    <main>
+        {% block content %}{% endblock %}
+    </main>
+
+    <footer>
+        <p>// OSINT_GPT v2.4 &bull; LOCAL DEFENSIVE RECONNAISSANCE ENGINE &bull; STRICTLY ETHICAL PUBLIC SOURCES ONLY</p>
+    </footer>
+    <script>
+        document.addEventListener("DOMContentLoaded", function() {
+            fetch("/api/providers")
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error("HTTP error " + response.status);
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    const active = data.active_provider;
+                    const activeNameEl = document.getElementById("active-provider-name");
+                    const quotaInfoEl = document.getElementById("provider-quota-info");
+                    const badgeEl = document.getElementById("provider-status-badge");
+                    
+                    if (activeNameEl) {
+                        activeNameEl.textContent = active.toUpperCase();
+                    }
+                    
+                    const activeInfo = (data.providers || []).find(p => p.name === active);
+                    if (activeInfo && badgeEl) {
+                        if (activeInfo.status === "not_configured") {
+                            badgeEl.style.borderColor = "var(--accent-danger)";
+                            badgeEl.style.backgroundColor = "rgba(255, 51, 85, 0.08)";
+                            if (activeNameEl) activeNameEl.style.color = "var(--accent-danger)";
+                            if (quotaInfoEl) quotaInfoEl.textContent = " — NOT CONFIGURED";
+                        } else {
+                            if (activeInfo.remaining_quota !== null && activeInfo.remaining_quota !== undefined) {
+                                if (quotaInfoEl) quotaInfoEl.textContent = " (" + activeInfo.remaining_quota + "/100 left)";
+                                if (activeInfo.remaining_quota === 0) {
+                                    badgeEl.style.borderColor = "var(--accent-danger)";
+                                    badgeEl.style.backgroundColor = "rgba(255, 51, 85, 0.08)";
+                                    if (activeNameEl) activeNameEl.style.color = "var(--accent-danger)";
+                                } else if (activeInfo.remaining_quota < 20) {
+                                    badgeEl.style.borderColor = "var(--accent-warning)";
+                                    badgeEl.style.backgroundColor = "rgba(255, 183, 0, 0.08)";
+                                    if (activeNameEl) activeNameEl.style.color = "var(--accent-warning)";
+                                } else {
+                                    badgeEl.style.borderColor = "var(--primary)";
+                                    badgeEl.style.backgroundColor = "rgba(0, 255, 102, 0.08)";
+                                    if (activeNameEl) activeNameEl.style.color = "var(--primary)";
+                                }
+                            } else {
+                                badgeEl.style.borderColor = "var(--accent-info)";
+                                badgeEl.style.backgroundColor = "rgba(0, 255, 204, 0.08)";
+                                if (activeNameEl) activeNameEl.style.color = "var(--accent-info)";
+                                if (quotaInfoEl) quotaInfoEl.textContent = " — ACTIVE";
+                            }
+                        }
+                    }
+                })
+                .catch(err => {
+                    console.error("Failed to load provider status", err);
+                });
+        });
+    </script>
+    {% block scripts %}{% endblock %}
+</body>
+</html>

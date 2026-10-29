@@ -1,0 +1,40 @@
+{% extends "base.html" %}
+
+{% block title %}Consent Gate - FraudTrace OSINT{% endblock %}
+
+{% block content %}
+<div style="max-width: 600px; margin: 4rem auto;" class="card">
+    <h2 style="font-size: 1.8rem; margin-bottom: 1rem; background: linear-gradient(to right, #00ffcc, var(--primary)); -webkit-background-clip: text; -webkit-text-fill-color: transparent;">Lawful Use Authorization Gate</h2>
+    <p style="color: var(--text-muted); margin-bottom: 1.5rem;">
+        FraudTrace OSINT Agent is a local defensive tool built for investigating public information related to online fraud and impersonation reports. Before accessing the system, you must confirm your authorization and identify your legal purpose.
+    </p>
+
+    <form action="/consent" method="POST">
+        <div class="form-group">
+            <label for="purpose">Investigative Purpose Selection</label>
+            <select name="purpose" id="purpose" class="form-control" required>
+                <option value="" disabled selected>-- Select your lawful purpose --</option>
+                <option value="victim_assistance">Fraud Victim or Representative (with consent)</option>
+                <option value="academic_synthetic">Cybersecurity Student / Academic (synthetic cases only)</option>
+                <option value="incident_response">Authorized Incident Responder (IR)</option>
+                <option value="trust_and_safety">Trust & Safety Team Member</option>
+            </select>
+        </div>
+
+        <div class="form-group" style="background-color: rgba(255,255,255,0.02); padding: 1rem; border-radius: 8px; border: 1px solid var(--border-color);">
+            <label class="checkbox-label" style="align-items: flex-start;">
+                <input type="checkbox" name="agree" value="true" required style="margin-top: 0.2rem;">
+                <span style="font-size: 0.875rem; color: var(--text-main);">
+                    I acknowledge that I have explicit consent or legal authorization to investigate the target clues, and I agree to use this tool strictly for lawful, public-source (OSINT) defensive lookup. I will not engage in fake account creation, private-account intrusion, or credential harvest.
+                </span>
+            </label>
+        </div>
+
+        <div style="margin-top: 2rem; display: flex; justify-content: flex-end;">
+            <button type="submit" class="btn btn-primary">
+                Acknowledge & Proceed
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}
