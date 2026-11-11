@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.config import settings
 from app.core.key_manager import key_manager
 from app.core.secure_logging import logger
+from app.core.security import require_admin
 from app.core.ssrf import is_safe_url
 from app.db import get_db
 from app.evidence.store import (
@@ -85,7 +86,11 @@ def get_providers() -> dict[str, Any]:
         "llm_provider": {
             "name": "gemini",
             "status": "configured" if bool(key_manager.get_key("chat")) else "not_configured",
-            "telemetry": key_manager.get_status(),
+            "telemetry": (
+                {"total_keys": key_manager.get_status().get("total_keys", 0), "healthy_keys": key_manager.get_status().get("healthy_keys", 0)}
+                if getattr(settings, "APP_ENV", "development").lower() == "production"
+                else key_manager.get_status()
+            ),
         },
         "providers": search_providers,
         "search_providers": search_providers,
@@ -123,7 +128,7 @@ def get_catalogue_tool(tool_name: str) -> dict[str, Any]:
 
 
 # --- Case Endpoints ---
-@router.post("/cases", response_model=CaseResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/cases", response_model=CaseResponse, status_code=status.HTTP_201_CREATED, dependencies=[Depends(require_admin)])
 def create_case(case_in: CaseCreate, db: Session = Depends(get_db)) -> Case:
     # Consent acknowledgement is required before creating a case
     if not case_in.authorization_acknowledged:
@@ -150,12 +155,12 @@ def create_case(case_in: CaseCreate, db: Session = Depends(get_db)) -> Case:
     return db_case
 
 
-@router.get("/cases", response_model=list[CaseResponse])
+@router.get("/cases", response_model=list[CaseResponse], dependencies=[Depends(require_admin)])
 def list_cases(db: Session = Depends(get_db)) -> list[Case]:
     return db.query(Case).filter(Case.status != "deleted").all()
 
 
-@router.get("/cases/{case_id}", response_model=CaseResponse)
+@router.get("/cases/{case_id}", response_model=CaseResponse, dependencies=[Depends(require_admin)])
 def get_case(case_id: int, db: Session = Depends(get_db)) -> Case:
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
@@ -163,7 +168,7 @@ def get_case(case_id: int, db: Session = Depends(get_db)) -> Case:
     return db_case
 
 
-@router.delete("/cases/{case_id}")
+@router.delete("/cases/{case_id}", dependencies=[Depends(require_admin)])
 def delete_case(case_id: int, db: Session = Depends(get_db)) -> dict[str, str]:
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
@@ -182,6 +187,7 @@ def delete_case(case_id: int, db: Session = Depends(get_db)) -> dict[str, str]:
     "/cases/{case_id}/inputs",
     response_model=TargetInputResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_admin)],
 )
 def add_target_input(
     case_id: int, input_in: TargetInputCreate, db: Session = Depends(get_db)
@@ -231,7 +237,7 @@ def add_target_input(
 
 
 # --- Plan Review Endpoint ---
-@router.post("/cases/{case_id}/plan")
+@router.post("/cases/{case_id}/plan", dependencies=[Depends(require_admin)])
 def generate_investigation_plan(case_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
@@ -263,7 +269,7 @@ def generate_investigation_plan(case_id: int, db: Session = Depends(get_db)) -> 
 
 
 # --- Execution Endpoint ---
-@router.post("/cases/{case_id}/run", response_model=ToolRunResponse)
+@router.post("/cases/{case_id}/run", response_model=ToolRunResponse, dependencies=[Depends(require_admin)])
 async def execute_investigation(case_id: int, db: Session = Depends(get_db)) -> ToolRun:
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
@@ -362,7 +368,7 @@ async def execute_investigation(case_id: int, db: Session = Depends(get_db)) -> 
 
 
 # --- Cancel Endpoint ---
-@router.post("/runs/{run_id}/cancel", response_model=ToolRunResponse)
+@router.post("/runs/{run_id}/cancel", response_model=ToolRunResponse, dependencies=[Depends(require_admin)])
 def cancel_tool_run(run_id: int, db: Session = Depends(get_db)) -> ToolRun:
     run = db.query(ToolRun).filter(ToolRun.id == run_id).first()
     if not run:
@@ -378,7 +384,7 @@ def cancel_tool_run(run_id: int, db: Session = Depends(get_db)) -> ToolRun:
 
 
 # --- OSINT Tool Enrichment Endpoint ---
-@router.post("/cases/{case_id}/enrich", status_code=status.HTTP_200_OK)
+@router.post("/cases/{case_id}/enrich", status_code=status.HTTP_200_OK, dependencies=[Depends(require_admin)])
 async def enrich_target_input(
     case_id: int, enrich_in: EnrichmentRequest, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
@@ -478,17 +484,17 @@ async def enrich_target_input(
 
 
 # --- Evidence Board Endpoints ---
-@router.get("/cases/{case_id}/evidence", response_model=list[EvidenceResponse])
+@router.get("/cases/{case_id}/evidence", response_model=list[EvidenceResponse], dependencies=[Depends(require_admin)])
 def get_case_evidence(case_id: int, db: Session = Depends(get_db)) -> list[Evidence]:
     return db.query(Evidence).filter(Evidence.case_id == case_id).all()
 
 
-@router.get("/cases/{case_id}/relationships", response_model=list[RelationshipResponse])
+@router.get("/cases/{case_id}/relationships", response_model=list[RelationshipResponse], dependencies=[Depends(require_admin)])
 def get_case_relationships(case_id: int, db: Session = Depends(get_db)) -> list[Relationship]:
     return db.query(Relationship).filter(Relationship.case_id == case_id).all()
 
 
-@router.post("/cases/{case_id}/verify/{evidence_id}", response_model=EvidenceResponse)
+@router.post("/cases/{case_id}/verify/{evidence_id}", response_model=EvidenceResponse, dependencies=[Depends(require_admin)])
 def verify_evidence_endpoint(
     case_id: int, evidence_id: int, db: Session = Depends(get_db)
 ) -> Evidence:
@@ -498,7 +504,7 @@ def verify_evidence_endpoint(
     return ev
 
 
-@router.post("/cases/{case_id}/reject/{evidence_id}", response_model=EvidenceResponse)
+@router.post("/cases/{case_id}/reject/{evidence_id}", response_model=EvidenceResponse, dependencies=[Depends(require_admin)])
 def reject_evidence_endpoint(
     case_id: int, evidence_id: int, db: Session = Depends(get_db)
 ) -> Evidence:
@@ -509,7 +515,7 @@ def reject_evidence_endpoint(
 
 
 # --- Export Report Endpoint ---
-@router.get("/cases/{case_id}/report")
+@router.get("/cases/{case_id}/report", dependencies=[Depends(require_admin)])
 def export_report(
     case_id: int,
     format: str = Query("markdown", pattern="^(markdown|json)$"),
@@ -527,7 +533,7 @@ def export_report(
 
 
 # --- Autonomous Investigation Branch Endpoints ---
-@router.get("/cases/{case_id}/branches", response_model=InvestigationTreeResponse)
+@router.get("/cases/{case_id}/branches", response_model=InvestigationTreeResponse, dependencies=[Depends(require_admin)])
 def get_case_branches(case_id: int, db: Session = Depends(get_db)) -> dict[str, Any]:
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
@@ -588,7 +594,7 @@ def get_case_branches(case_id: int, db: Session = Depends(get_db)) -> dict[str, 
     }
 
 
-@router.get("/cases/{case_id}/branches/{branch_id}", response_model=BranchResponse)
+@router.get("/cases/{case_id}/branches/{branch_id}", response_model=BranchResponse, dependencies=[Depends(require_admin)])
 def get_branch_details(case_id: int, branch_id: str, db: Session = Depends(get_db)) -> BranchResponse:
     branch = (
         db.query(InvestigationBranch)
@@ -631,7 +637,7 @@ def get_branch_details(case_id: int, branch_id: str, db: Session = Depends(get_d
     )
 
 
-@router.post("/cases/{case_id}/branches/{branch_id}/approve")
+@router.post("/cases/{case_id}/branches/{branch_id}/approve", dependencies=[Depends(require_admin)])
 async def approve_and_execute_branch(
     case_id: int, branch_id: str, db: Session = Depends(get_db)
 ) -> dict[str, Any]:
@@ -641,7 +647,7 @@ async def approve_and_execute_branch(
     return res
 
 
-@router.post("/cases/{case_id}/branches/{branch_id}/reject")
+@router.post("/cases/{case_id}/branches/{branch_id}/reject", dependencies=[Depends(require_admin)])
 def reject_branch(
     case_id: int,
     branch_id: str,
@@ -665,7 +671,7 @@ def reject_branch(
     return {"status": "rejected", "branch_id": branch_id, "reason": reason}
 
 
-@router.post("/cases/{case_id}/branches/{branch_id}/cancel")
+@router.post("/cases/{case_id}/branches/{branch_id}/cancel", dependencies=[Depends(require_admin)])
 def cancel_branch(
     case_id: int, branch_id: str, db: Session = Depends(get_db)
 ) -> dict[str, str]:

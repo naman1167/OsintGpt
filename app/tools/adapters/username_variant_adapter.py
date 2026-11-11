@@ -208,39 +208,53 @@ class UsernameVariantAdapter(OSINTToolProvider):
             input_type=tool_input.input_type,
             input_value=raw_val,
             evidence_items=evidence_items,
+            error_message=None if evidence_items else f"Checked {len(variants)} username variants; no public profiles hit.",
             disclaimer=_DISCLAIMER,
-            normalized_data={
-                "base_username": username,
-                "variants_checked": variants,
-                "hits": len(evidence_items),
-                "all_results": results_data,
-            },
         )
 
     async def _check_variants(self, variants: list[str]) -> list[dict[str, Any]]:
-        results: list[dict[str, Any]] = []
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            for variant in variants:
-                for platform in _CHECK_PLATFORMS:
-                    url = platform["url"].format(username=variant)
-                    try:
-                        resp = await client.get(url, headers=_HEADERS)
-                        status = "found" if resp.status_code == 200 else "not_found"
-                        if resp.status_code in (403, 429):
-                            status = "blocked"
-                        results.append({
-                            "variant": variant,
-                            "platform": platform["platform"],
-                            "url": url,
-                            "status": status,
-                            "status_code": resp.status_code,
-                        })
-                    except Exception as e:
-                        results.append({
-                            "variant": variant,
-                            "platform": platform["platform"],
-                            "url": url,
-                            "status": "error",
-                            "error": str(e)[:100],
-                        })
-        return results
+        import asyncio
+        sem = asyncio.Semaphore(8)
+
+        async def _probe_one(client: httpx.AsyncClient, variant: str, platform: dict[str, str]) -> dict[str, Any]:
+            url = platform["url"].format(username=variant)
+            async with sem:
+                try:
+                    resp = await client.get(url, headers=_HEADERS, timeout=4.0)
+                    status = "not_found"
+                    if resp.status_code == 200:
+                        body_lower = resp.text[:25000].lower()
+                        not_found_signs = (
+                            "page not found",
+                            "user not found",
+                            "doesn't exist",
+                            "sorry, this page isn't available",
+                            "couldn't find this account",
+                        )
+                        if not any(s in body_lower for s in not_found_signs):
+                            status = "found"
+                    elif resp.status_code in (403, 429):
+                        status = "blocked"
+                    return {
+                        "variant": variant,
+                        "platform": platform["platform"],
+                        "url": url,
+                        "status": status,
+                        "status_code": resp.status_code,
+                    }
+                except Exception as e:
+                    return {
+                        "variant": variant,
+                        "platform": platform["platform"],
+                        "url": url,
+                        "status": "error",
+                        "error": str(e)[:100],
+                    }
+
+        async with httpx.AsyncClient(timeout=4.5, follow_redirects=True) as client:
+            tasks = [
+                _probe_one(client, variant, platform)
+                for variant in variants
+                for platform in _CHECK_PLATFORMS
+            ]
+            return await asyncio.gather(*tasks)

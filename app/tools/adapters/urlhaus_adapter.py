@@ -122,12 +122,16 @@ class URLhausAdapter(OSINTToolProvider):
                             disclaimer=self.metadata.limitations_disclaimer,
                         )
                     elif resp.status_code in (401, 403):
+                        # Fallback cleanly to public unauthenticated urlscan.io passive threat search
+                        fallback_res = await self._fallback_urlscan_search(raw_val, query_type, tool_input.input_type)
+                        if fallback_res is not None:
+                            return fallback_res
                         return OSINTToolOutput(
                             provider_name=self.metadata.name,
-                            status="blocked",
+                            status="not_configured",
                             input_type=tool_input.input_type,
                             input_value=raw_val,
-                            error_message=f"URLhaus access blocked with HTTP {resp.status_code}.",
+                            error_message="URLhaus Auth-Key not configured (abuse.ch now requires URLHAUS_API_KEY).",
                             disclaimer=self.metadata.limitations_disclaimer,
                         )
                     elif resp.status_code >= 500:
@@ -296,3 +300,65 @@ class URLhausAdapter(OSINTToolProvider):
                 error_message=f"URLhaus query returned status: '{query_status}'.",
                 disclaimer=self.metadata.limitations_disclaimer,
             )
+
+    async def _fallback_urlscan_search(
+        self, raw_val: str, query_type: str, input_type: str
+    ) -> OSINTToolOutput | None:
+        """Fallback to public unauthenticated urlscan.io passive threat index."""
+        import urllib.parse
+
+        if query_type == "hash":
+            q = f"hash:{raw_val}"
+        else:
+            parsed = urllib.parse.urlparse(raw_val if "://" in raw_val else f"https://{raw_val}")
+            host = (parsed.netloc or parsed.path.split("/")[0]).strip()
+            q = f"domain:{host}" if host else raw_val
+
+        try:
+            async with httpx.AsyncClient(timeout=8.0) as client:
+                r = await client.get(
+                    "https://urlscan.io/api/v1/search/",
+                    params={"q": q, "size": 5},
+                    headers={"User-Agent": "FraudTrace-OSINT/1.0"},
+                )
+                if r.status_code != 200:
+                    return None
+                data = r.json()
+                results = data.get("results", []) or []
+                total = int(data.get("total", len(results)))
+
+                malicious_hits = [
+                    res for res in results
+                    if (res.get("verdicts") or {}).get("overall", {}).get("malicious")
+                ]
+                snippet = (
+                    f"URLhaus Auth-Key unset; fell back to urlscan.io passive search for '{q}'. "
+                    f"Total indexed scans: {total} | Malicious verdicts in recent sample: {len(malicious_hits)}."
+                )
+                ev = OSINTEvidenceData(
+                    source_url=f"https://urlscan.io/search/#{urllib.parse.quote(q)}",
+                    source_domain="urlscan.io",
+                    source_type="threat_intelligence",
+                    title=f"Passive Threat Scan ({'MALICIOUS' if malicious_hits else 'CLEAN/OBSERVED'}): {raw_val[:35]}",
+                    snippet_or_excerpt=snippet,
+                    raw_data={"query": q, "total": total, "malicious_sample_count": len(malicious_hits)},
+                    normalized_fields={
+                        "target": raw_val,
+                        "threat_found": len(malicious_hits) > 0,
+                        "urlscan_total": total,
+                        "provider": "urlscan.io_fallback",
+                    },
+                    confidence="medium" if malicious_hits else "low",
+                    limitations=[self.metadata.limitations_disclaimer],
+                )
+                return OSINTToolOutput(
+                    provider_name=self.metadata.name,
+                    tool_version="1.0.0",
+                    status="success",
+                    input_type=input_type,
+                    input_value=raw_val,
+                    evidence_items=[ev],
+                    disclaimer=self.metadata.limitations_disclaimer,
+                )
+        except Exception:
+            return None

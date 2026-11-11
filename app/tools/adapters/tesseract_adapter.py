@@ -36,36 +36,86 @@ class TesseractAdapter(OSINTToolProvider):
 
     async def health_check(self) -> bool:
         """
-        Checks if the tesseract binary is available in the local system PATH.
+        Checks if local Tesseract binary OR Gemini Vision fallback is available.
         """
-        return bool(shutil.which("tesseract"))
+        return bool(shutil.which("tesseract") or getattr(settings, "GEMINI_API_KEY", None))
 
     async def execute(self, tool_input: OSINTToolInput) -> OSINTToolOutput:
         """
-        Executes local OCR extraction on the target image.
+        Executes local Tesseract OCR or Gemini Vision OCR fallback on target image/URL.
         """
-        image_path = tool_input.value.strip()
+        from app.tools.adapters.image_ref_helper import resolved_image_path
 
-        if not os.path.exists(image_path):
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="error",
-                input_type="image_ref",
-                input_value=image_path,
-                error_message=f"Image file not found at path '{image_path}'.",
-                disclaimer=self.metadata.limitations_disclaimer,
-            )
+        orig_ref = tool_input.value.strip()
+        async with resolved_image_path(orig_ref) as (image_path, err):
+            if not image_path:
+                return OSINTToolOutput(
+                    provider_name=self.metadata.name,
+                    status="error",
+                    input_type="image_ref",
+                    input_value=orig_ref,
+                    error_message=err or f"Image file not found at path '{orig_ref}'.",
+                    disclaimer=self.metadata.limitations_disclaimer,
+                )
+            return await self._execute_local(image_path, orig_ref)
 
+    async def _execute_local(self, image_path: str, orig_ref: str) -> OSINTToolOutput:
         tesseract_binary = shutil.which("tesseract")
         if not tesseract_binary:
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="not_configured",
-                input_type="image_ref",
-                input_value=image_path,
-                error_message="Tesseract binary not installed in system PATH (install via 'brew install tesseract' or 'apt-get install tesseract-ocr').",
-                disclaimer=self.metadata.limitations_disclaimer,
-            )
+            # Fallback to Gemini Vision OCR when local tesseract CLI isn't installed
+            try:
+                from app.core.vision_forensics import analyze_image_with_vision
+                with open(image_path, "rb") as f:
+                    img_bytes = f.read()
+                vis = await analyze_image_with_vision(img_bytes, target_context=orig_ref)
+                ocr_lines = vis.get("ocr_text") or []
+                extracted_text = "\n".join(str(x) for x in ocr_lines).strip()
+                char_count = len(extracted_text)
+                line_count = len(ocr_lines)
+                status_result: OSINTStatus = "success" if char_count > 0 else "partial"
+                snippet = (
+                    f"Vision OCR text ({line_count} lines, {char_count} chars): {extracted_text.replace(chr(10), ' ')[:160]}"
+                    if char_count > 0
+                    else (vis.get("visual_summary") or "No readable text detected in image container (Vision OCR).")
+                )
+                normalized_fields: dict[str, Any] = {
+                    "image_path": orig_ref,
+                    "text": extracted_text,
+                    "char_count": char_count,
+                    "line_count": line_count,
+                    "engine": "gemini_vision_ocr_fallback",
+                }
+                return OSINTToolOutput(
+                    provider_name=self.metadata.name,
+                    tool_version="vision-fallback",
+                    status=status_result,
+                    input_type="image_ref",
+                    input_value=orig_ref,
+                    evidence_items=[
+                        OSINTEvidenceData(
+                            source_url=orig_ref if orig_ref.startswith("http") else f"local://ocr/{os.path.basename(image_path)}",
+                            source_domain="local",
+                            source_type="extracted_text",
+                            title=f"OCR Text: {os.path.basename(orig_ref) or 'image'} ({char_count} chars)",
+                            snippet_or_excerpt=snippet,
+                            raw_data=normalized_fields,
+                            normalized_fields=normalized_fields,
+                            confidence="medium" if char_count > 0 else "low",
+                            limitations=[self.metadata.limitations_disclaimer],
+                        )
+                    ],
+                    cached=False,
+                    disclaimer=self.metadata.limitations_disclaimer,
+                )
+            except Exception as exc:
+                return OSINTToolOutput(
+                    provider_name=self.metadata.name,
+                    status="not_configured",
+                    input_type="image_ref",
+                    input_value=orig_ref,
+                    error_message=f"Tesseract binary missing & Vision OCR fallback unavailable: {exc}",
+                    disclaimer=self.metadata.limitations_disclaimer,
+                )
 
         max_seconds = getattr(settings, "MAX_OCR_SECONDS", 20)
 
@@ -93,7 +143,7 @@ class TesseractAdapter(OSINTToolProvider):
                 provider_name=self.metadata.name,
                 status="timeout",
                 input_type="image_ref",
-                input_value=image_path,
+                input_value=orig_ref,
                 error_message=f"OCR execution timed out after {max_seconds} seconds.",
                 disclaimer=self.metadata.limitations_disclaimer,
             )
@@ -102,7 +152,7 @@ class TesseractAdapter(OSINTToolProvider):
                 provider_name=self.metadata.name,
                 status="error",
                 input_type="image_ref",
-                input_value=image_path,
+                input_value=orig_ref,
                 error_message=f"Error executing Tesseract OCR: {e!s}",
                 disclaimer=self.metadata.limitations_disclaimer,
             )

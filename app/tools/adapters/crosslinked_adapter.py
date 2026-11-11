@@ -61,22 +61,24 @@ _MAX_EMPLOYEES = 20  # Cap results to avoid overwhelming the UI
 
 
 def _run_crosslinked_sync(company_name: str, search_engine: str = "bing") -> list[dict[str, str]]:
-    """Synchronous CrossLinked search — runs in thread pool."""
+    """Synchronous CrossLinked search with DDGS LinkedIn fallback."""
+    out: list[dict[str, str]] = []
+    seen_names: set[str] = set()
+
     try:
+        import contextlib
+        import io
         from crosslinked import CrossLinked  # type: ignore[import]
 
-        # timeout=10 means the scraper stops after 10 seconds of searching
-        # jitter=1 adds 1s delay between requests to avoid rate limits
         cl = CrossLinked(
             search_engine=search_engine,
             target=company_name,
-            timeout=10,
-            conn_timeout=5,
-            jitter=1,
+            timeout=6,
+            conn_timeout=4,
+            jitter=0,
         )
-        raw_results: list[Any] = cl.search()
-        out: list[dict[str, str]] = []
-        seen_names: set[str] = set()
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+            raw_results: list[Any] = cl.search()
 
         for r in raw_results:
             if len(out) >= _MAX_EMPLOYEES:
@@ -97,12 +99,33 @@ def _run_crosslinked_sync(company_name: str, search_engine: str = "bing") -> lis
             seen_names.add(norm_name)
 
             out.append({"name": name, "title": title, "url": url})
-
-        return out
-
     except Exception as exc:
-        logger.warning("[crosslinked] sync error: %s", exc)
-        return []
+        logger.debug("[crosslinked] Bing scrape notice: %s", exc)
+
+    # Reliable DDGS LinkedIn Fallback whenever CrossLinked Bing scraper is throttled/empty
+    if not out:
+        try:
+            from ddgs import DDGS
+            with DDGS() as ddgs:
+                for res in ddgs.text(f'site:linkedin.com/in "{company_name}"', max_results=12):
+                    href = res.get("href") or ""
+                    title_raw = res.get("title") or ""
+                    if "linkedin.com/in/" not in href:
+                        continue
+                    # Typical LinkedIn title: "First Last - Title - Company | LinkedIn"
+                    parts = [p.strip() for p in title_raw.replace("| LinkedIn", "").split(" - ") if p.strip()]
+                    name = parts[0] if parts else title_raw.split("|")[0].strip()
+                    role = " - ".join(parts[1:]) if len(parts) > 1 else (res.get("body") or "")[:90]
+                    if not name or name.lower() in seen_names:
+                        continue
+                    seen_names.add(name.lower())
+                    out.append({"name": name, "title": role, "url": href})
+                    if len(out) >= _MAX_EMPLOYEES:
+                        break
+        except Exception as exc:
+            logger.debug("[crosslinked] DDGS LinkedIn fallback notice: %s", exc)
+
+    return out
 
 
 def _extract_company_from_input(val: str) -> str:

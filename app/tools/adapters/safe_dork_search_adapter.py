@@ -136,6 +136,66 @@ class SafeDorkSearchAdapter(OSINTToolProvider):
                 )
                 evidence_items.append(ev_data)
 
+        # Fallback: when configured with ManualProvider (0 results), run DDGS or emit direct dork launch URLs
+        if not evidence_items and settings.SEARCH_PROVIDER.lower() == "manual":
+            import asyncio
+            import urllib.parse
+            try:
+                from ddgs import DDGS
+
+                def _ddgs_dork_sync() -> list[dict[str, str]]:
+                    hits: list[dict[str, str]] = []
+                    with DDGS() as ddgs:
+                        for pq in planned_queries[:2]:
+                            try:
+                                for r in ddgs.text(pq.rendered_query, max_results=3):
+                                    href = r.get("href") or ""
+                                    if href.startswith("http"):
+                                        hits.append({
+                                            "url": href,
+                                            "domain": urllib.parse.urlparse(href).netloc,
+                                            "title": r.get("title") or "Search Index Lead",
+                                            "snippet": r.get("body") or pq.relevance_reason,
+                                            "query": pq.rendered_query,
+                                        })
+                            except Exception:
+                                continue
+                    return hits
+
+                ddgs_hits = await asyncio.wait_for(asyncio.to_thread(_ddgs_dork_sync), timeout=8.0)
+                for h in ddgs_hits[:6]:
+                    evidence_items.append(
+                        OSINTEvidenceData(
+                            source_url=h["url"],
+                            source_domain=h["domain"] or "duckduckgo.com",
+                            source_type="indexed_reference",
+                            title=h["title"],
+                            snippet_or_excerpt=h["snippet"][:300],
+                            raw_data=h,
+                            confidence="low",
+                            limitations=[self.metadata.limitations_disclaimer],
+                        )
+                    )
+            except Exception:
+                pass
+
+            if not evidence_items:
+                for pq in planned_queries[:3]:
+                    enc_q = urllib.parse.quote_plus(pq.rendered_query)
+                    g_url = f"https://www.google.com/search?q={enc_q}"
+                    evidence_items.append(
+                        OSINTEvidenceData(
+                            source_url=g_url,
+                            source_domain="google.com",
+                            source_type="manual_search_launch",
+                            title=f"Launch Dork: {pq.rendered_query}",
+                            snippet_or_excerpt=f"1-Click OSINT Search Dork ({pq.category}): {pq.relevance_reason}",
+                            raw_data={"query": pq.rendered_query, "url": g_url},
+                            confidence="low",
+                            limitations=[self.metadata.limitations_disclaimer],
+                        )
+                    )
+
         status_result: OSINTStatus = "success" if evidence_items else "partial"
 
         return OSINTToolOutput(

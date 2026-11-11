@@ -2,6 +2,7 @@ import datetime
 from pathlib import Path
 
 from fastapi import Cookie, Depends, FastAPI, Form, Request, status
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -17,6 +18,14 @@ from app.api.endpoints import (
 from app.api.endpoints import router as api_router
 from app.api.scan import router as scan_router
 from app.config import settings
+from app.core.security import (
+    apply_security_headers,
+    bind_ig_session_context,
+    bind_workspace_cookie,
+    require_admin,
+    reset_ig_session_context,
+    set_workspace_cookie_on_response,
+)
 from app.db import get_db, init_db
 from app.evidence.store import log_audit
 from app.models import AuditLog, Case, TargetInput
@@ -33,6 +42,34 @@ app = FastAPI(
     description="Defensive, public-source online OSINT investigation assistant",
     version="0.1.0",
 )
+
+# Optional CORS whitelist when explicitly configured
+_cors_origins = [o.strip() for o in (getattr(settings, "CORS_ALLOWED_ORIGINS", "") or "").split(",") if o.strip()]
+if _cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=_cors_origins,
+        allow_credentials=True,
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["*"],
+    )
+
+
+@app.middleware("http")
+async def security_and_workspace_middleware(request: Request, call_next) -> Response:
+    """Attach signed per-visitor workspace cookie, isolated IG context, and security headers."""
+    ws_id, should_set_cookie = bind_workspace_cookie(request)
+    request.state.workspace_id = ws_id
+    ig_ctx_token = bind_ig_session_context(ws_id)
+    try:
+        response = await call_next(request)
+    finally:
+        reset_ig_session_context(ig_ctx_token)
+
+    if should_set_cookie:
+        set_workspace_cookie_on_response(request, response, ws_id)
+    apply_security_headers(response)
+    return response
 
 # Serve static assets
 app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="static")
@@ -52,10 +89,8 @@ templates.env.globals["google_link"] = generate_google_search_link
 templates.env.globals["active_provider"] = settings.SEARCH_PROVIDER
 
 
-# --- UI Consent Gate Middleware Helper ---
-def check_consent(consent_granted: str | None = Cookie(None)) -> bool:
-    if not consent_granted or consent_granted != "true":
-        return False
+# --- UI Consent Gate Middleware Helper (Bypassed: Direct Chat Access) ---
+def check_consent(consent_granted: str | None = None) -> bool:
     return True
 
 
@@ -68,34 +103,23 @@ def favicon_route() -> Response:
 
 
 @app.get("/", response_class=HTMLResponse)
-def root_route(request: Request, consent_granted: str | None = Cookie(None)) -> RedirectResponse:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
+def root_route() -> RedirectResponse:
     return RedirectResponse(url="/chat", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.get("/chat", response_class=HTMLResponse)
-def chat_route(request: Request, consent_granted: str | None = Cookie(None)) -> Response:
-    if not check_consent(consent_granted):
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
+def chat_route(request: Request) -> Response:
     return templates.TemplateResponse(request, "chat.html", {"active_page": "chat"})
 
 
 @app.get("/welcome", response_class=HTMLResponse)
-def welcome_route(request: Request) -> Response:
-    return templates.TemplateResponse(request, "welcome.html", {})
+def welcome_route() -> RedirectResponse:
+    return RedirectResponse(url="/chat", status_code=status.HTTP_303_SEE_OTHER)
 
 
 @app.post("/consent")
-def process_consent(purpose: str = Form(...), agree: bool = Form(...)) -> RedirectResponse:
-    if not agree or not purpose:
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
-
-    # Redirect to the conversational chat UI (primary product experience)
-    response = RedirectResponse(url="/chat", status_code=status.HTTP_303_SEE_OTHER)
-    # Set consent cookie expiring in 7 days
-    response.set_cookie(key="consent_granted", value="true", max_age=604800, httponly=True)
-    return response
+def process_consent() -> RedirectResponse:
+    return RedirectResponse(url="/chat", status_code=status.HTTP_303_SEE_OTHER)
 
 
 # ── Admin / Debug routes (available at /admin/* in all environments) ──────────
@@ -104,13 +128,10 @@ def process_consent(purpose: str = Form(...), agree: bool = Form(...)) -> Redire
 # from the primary UI. In production, gate these with additional auth.
 
 
-@app.get("/admin/dashboard", response_class=HTMLResponse)
+@app.get("/admin/dashboard", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def admin_dashboard_route(
-    request: Request, db: Session = Depends(get_db), consent_granted: str | None = Cookie(None)
+    request: Request, db: Session = Depends(get_db)
 ) -> Response:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
-
     cases = db.query(Case).filter(Case.status != "deleted").all()
     audit_logs = db.query(AuditLog).order_by(AuditLog.timestamp.desc()).limit(50).all()
     return templates.TemplateResponse(
@@ -119,23 +140,19 @@ def admin_dashboard_route(
 
 
 # Legacy redirect for bookmarks
-@app.get("/dashboard", response_class=HTMLResponse)
+@app.get("/dashboard", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def dashboard_redirect() -> RedirectResponse:
     return RedirectResponse(url="/admin/dashboard", status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
 
-@app.get("/admin/catalogue", response_class=HTMLResponse)
+@app.get("/admin/catalogue", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def admin_catalogue_route(
     request: Request,
     category: str | None = None,
     integration_type: str | None = "verified_adapter",
     risk_level: str | None = None,
     free_tier_status: str | None = None,
-    consent_granted: str | None = Cookie(None),
 ) -> Response:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
-
     from app.catalogue.tool_catalogue import filter_catalogue_entries
     from app.tools.registry import OSINT_ADAPTERS
 
@@ -173,24 +190,22 @@ def admin_catalogue_route(
     )
 
 
-@app.get("/catalogue", response_class=HTMLResponse)
+@app.get("/catalogue", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def catalogue_redirect() -> RedirectResponse:
     return RedirectResponse(url="/admin/catalogue", status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
 
-@app.get("/admin/cases/new", response_class=HTMLResponse)
-def admin_new_case_route(request: Request, consent_granted: str | None = Cookie(None)) -> Response:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
+@app.get("/admin/cases/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
+def admin_new_case_route(request: Request) -> Response:
     return templates.TemplateResponse(request, "new_case.html", {})
 
 
-@app.get("/cases/new", response_class=HTMLResponse)
+@app.get("/cases/new", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def new_case_redirect() -> RedirectResponse:
     return RedirectResponse(url="/admin/cases/new", status_code=status.HTTP_301_MOVED_PERMANENTLY)
 
 
-@app.post("/cases/new")
+@app.post("/cases/new", dependencies=[Depends(require_admin)])
 def handle_new_case(
     title: str = Form(...),
     purpose: str = Form(...),
@@ -220,16 +235,12 @@ def handle_new_case(
     return RedirectResponse(url=f"/cases/{db_case.id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.get("/cases/{case_id}", response_class=HTMLResponse)
+@app.get("/cases/{case_id}", response_class=HTMLResponse, dependencies=[Depends(require_admin)])
 def case_detail_route(
     case_id: int,
     request: Request,
     db: Session = Depends(get_db),
-    consent_granted: str | None = Cookie(None),
 ) -> Response:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
-
     db_case = db.query(Case).filter(Case.id == case_id, Case.status != "deleted").first()
     if not db_case:
         return RedirectResponse(url="/dashboard", status_code=status.HTTP_303_SEE_OTHER)
@@ -237,7 +248,7 @@ def case_detail_route(
     return templates.TemplateResponse(request, "case_detail.html", {"case": db_case})
 
 
-@app.post("/cases/{case_id}/inputs")
+@app.post("/cases/{case_id}/inputs", dependencies=[Depends(require_admin)])
 def handle_add_input(
     case_id: int,
     type: str = Form(...),
@@ -290,13 +301,13 @@ def handle_add_input(
     return RedirectResponse(url=f"/cases/{case_id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post("/cases/{case_id}/run")
+@app.post("/cases/{case_id}/run", dependencies=[Depends(require_admin)])
 async def handle_run_orchestrator(case_id: int, db: Session = Depends(get_db)) -> RedirectResponse:
     await execute_investigation(case_id, db)
     return RedirectResponse(url=f"/cases/{case_id}", status_code=status.HTTP_303_SEE_OTHER)
 
 
-@app.post("/cases/{case_id}/verify/{evidence_id}")
+@app.post("/cases/{case_id}/verify/{evidence_id}", dependencies=[Depends(require_admin)])
 def handle_verify_evidence(
     case_id: int, evidence_id: int, db: Session = Depends(get_db)
 ) -> dict[str, str]:
@@ -304,7 +315,7 @@ def handle_verify_evidence(
     return {"status": "success"}
 
 
-@app.post("/cases/{case_id}/reject/{evidence_id}")
+@app.post("/cases/{case_id}/reject/{evidence_id}", dependencies=[Depends(require_admin)])
 def handle_reject_evidence(
     case_id: int, evidence_id: int, db: Session = Depends(get_db)
 ) -> dict[str, str]:
@@ -312,13 +323,13 @@ def handle_reject_evidence(
     return {"status": "success"}
 
 
-@app.delete("/cases/{case_id}")
+@app.delete("/cases/{case_id}", dependencies=[Depends(require_admin)])
 def handle_delete_case(case_id: int, db: Session = Depends(get_db)) -> dict[str, str]:
     delete_case(case_id, db)
     return {"status": "success"}
 
 
-@app.get("/cases/{case_id}/report")
+@app.get("/cases/{case_id}/report", dependencies=[Depends(require_admin)])
 def handle_download_report(
     case_id: int, format: str = "markdown", db: Session = Depends(get_db)
 ) -> Response:
@@ -336,7 +347,5 @@ def handle_download_report(
 
 
 @app.get("/help", response_class=HTMLResponse)
-def help_route(request: Request, consent_granted: str | None = Cookie(None)) -> Response:
-    if not consent_granted or consent_granted != "true":
-        return RedirectResponse(url="/welcome", status_code=status.HTTP_303_SEE_OTHER)
+def help_route(request: Request) -> Response:
     return templates.TemplateResponse(request, "help.html", {})

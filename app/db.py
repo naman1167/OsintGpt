@@ -36,8 +36,22 @@ class Base(DeclarativeBase):
 
 def init_db() -> None:
     import app.models  # noqa: F401
+    from sqlalchemy import text
 
     Base.metadata.create_all(bind=engine)
+
+    # Lightweight SQLite schema upgrade for existing local DBs adding workspace_id
+    if db_url.startswith("sqlite"):
+        try:
+            with engine.begin() as conn:
+                cols = [row[1] for row in conn.execute(text("PRAGMA table_info(conversations)"))]
+                if "workspace_id" not in cols:
+                    conn.execute(text("ALTER TABLE conversations ADD COLUMN workspace_id VARCHAR"))
+                    conn.execute(
+                        text("CREATE INDEX IF NOT EXISTS ix_conversations_workspace_id ON conversations(workspace_id)")
+                    )
+        except Exception:
+            pass
 
 
 def get_db() -> Generator[Session, None, None]:

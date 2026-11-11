@@ -72,10 +72,12 @@ class Settings(BaseSettings):
 
     # Osintgram Instagram Adapter
     OSINTGRAM_ENABLED: bool = True
-    OSINTGRAM_REPO_PATH: str = "/Users/namansethi/Desktop/Osint_Gpt/tools/osintgram"
+    OSINTGRAM_REPO_PATH: str = "tools/osintgram"
     OSINTGRAM_ALLOW_AUTHORIZED_SESSION: bool = True
     OSINTGRAM_USERNAME: str | None = None
     OSINTGRAM_PASSWORD: str | None = None
+    OSINTGRAM_SESSION_ID: str | None = None
+    INSTAGRAM_SESSION_ID: str | None = None
     OSINTGRAM_HIKERAPI_TOKEN: str | None = None
     OSINTGRAM_TIMEOUT_SECONDS: float = 30.0
 
@@ -109,7 +111,7 @@ class Settings(BaseSettings):
 
     # Email / Username / Public Social Profile Correlation (Category 12)
     ENABLE_SHERLOCK: bool = True
-    SHERLOCK_TIMEOUT_SECONDS: float = 20.0
+    SHERLOCK_TIMEOUT_SECONDS: float = 45.0
     SHERLOCK_MAX_SITES_PER_RUN: int = 10
     MAX_USERNAME_VARIANTS_PER_RUN: int = 8
 
@@ -133,6 +135,14 @@ class Settings(BaseSettings):
     MAX_TOTAL_TOOL_CALLS: int = 20
     MAX_ACTIVE_BRANCHES: int = 5
     MAX_CONSECUTIVE_EMPTY_STEPS: int = 3
+
+    # Production Security, Rate Limiting & Multi-Tenant Workspace Isolation
+    ADMIN_TOKEN: str | None = None
+    WORKSPACE_COOKIE_SECRET: str | None = None
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_RPM: int = 30
+    CORS_ALLOWED_ORIGINS: str = ""
+    ENFORCE_WORKSPACE_ISOLATION: bool = True
 
     class Config:
         env_file = ".env"

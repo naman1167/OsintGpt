@@ -139,55 +139,33 @@ class ToutatisAdapter(OSINTToolProvider):
         log_osint_usage(self.metadata.name)
 
         # Run in thread pool to avoid blocking the event loop
-        loop = asyncio.get_event_loop()
+        loop = asyncio.get_running_loop()
+        raw: dict[str, Any] = {}
         try:
             raw = await asyncio.wait_for(
                 loop.run_in_executor(None, _run_toutatis_advanced_lookup, username),
-                timeout=20.0,
+                timeout=6.0,
             )
         except asyncio.TimeoutError:
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="timeout",
-                input_type="username",
-                input_value=username,
-                error_message=f"Toutatis lookup timed out for @{username}.",
-                disclaimer=_DISCLAIMER,
-            )
+            logger.debug("[toutatis] Library timed out for @%s; falling back to recovery hunter", username)
+            raw = {"user": None, "error": "toutatis_timeout"}
         except Exception as exc:
-            logger.warning("[toutatis] Unexpected error for %s: %s", username, exc)
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="error",
-                input_type="username",
-                input_value=username,
-                error_message=f"Toutatis lookup failed: {exc}",
-                disclaimer=_DISCLAIMER,
-            )
-
-        # Handle error from toutatis
-        if raw.get("error"):
-            err_msg = raw["error"]
-            err_lower = str(err_msg).lower()
-            if "rate limit" in err_lower or "429" in err_lower:
-                return OSINTToolOutput(
-                    provider_name=self.metadata.name,
-                    status="rate_limited",
-                    input_type="username",
-                    input_value=username,
-                    error_message=f"Instagram rate-limited the lookup for @{username}. Try again later.",
-                    disclaimer=_DISCLAIMER,
-                )
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="partial",
-                input_type="username",
-                input_value=username,
-                error_message=f"Toutatis could not resolve @{username}: {err_msg}",
-                disclaimer=_DISCLAIMER,
-            )
+            logger.debug("[toutatis] Unexpected error for %s: %s", username, exc)
+            raw = {"user": None, "error": str(exc)}
 
         user_data: dict[str, Any] = raw.get("user", {}) or {}
+
+        # Fallback to modern InstagramRecoveryHunter if toutatis library fails or gets rate-limited
+        if raw.get("error") or not (user_data.get("obfuscated_phone") or user_data.get("obfuscated_email") or user_data.get("phone_number")):
+            from app.core.instagram_recovery_hunter import probe_instagram_recovery
+            rec_data = await probe_instagram_recovery(username, auto_chain_holehe=False)
+            user_data = {
+                "obfuscated_phone": rec_data.get("masked_phone"),
+                "obfuscated_email": rec_data.get("masked_email"),
+                "full_name": rec_data.get("full_name"),
+                "pk": rec_data.get("pk"),
+                "unmasked_candidates": rec_data.get("unmasked_candidates"),
+            }
         evidence_items: list[OSINTEvidenceData] = []
 
         profile_url = f"https://www.instagram.com/{username}/"

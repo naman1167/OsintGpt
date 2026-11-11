@@ -19,6 +19,8 @@ SAFETY & POLICY COMPLIANCE:
 
 import asyncio
 import hashlib
+import os
+import shutil
 import sys
 from typing import Any, Literal
 
@@ -235,95 +237,131 @@ class SherlockAdapter(OSINTToolProvider):
 
     async def _run_allowlist_checks(self, username: str) -> list[dict[str, Any]]:
         """
-        Executes HTTP status checks against the allowlisted site templates.
-        Also attempts subprocess invocation of sherlock CLI if installed locally.
+        Executes verified profile lookup. Prioritizes Sherlock CLI subprocess.
+        If CLI is unavailable, falls back to strict HTTP signature checks.
         """
-        # Try running sherlock CLI via isolated subprocess first if sherlock module is available
+        # Try running sherlock CLI via isolated subprocess first
         cli_results = await self._run_sherlock_cli_subprocess(username)
         if cli_results is not None:
             return cli_results
 
-        # Fallback: safe async HTTP status checks over allowlist
-        max_sites = getattr(settings, "SHERLOCK_MAX_SITES_PER_RUN", 5)
-        target_sites = _ALLOWLIST_SITES[:max_sites]
-        results: list[dict[str, Any]] = []
+        # Fallback: concurrent async HTTP status checks over allowlist with strict error rejection
+        max_sites = getattr(settings, "SHERLOCK_MAX_SITES_PER_RUN", 10)
+        target_sites = _ALLOWLIST_SITES[: max(max_sites, 10)]
 
         headers = {
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
             "Accept": "text/html,application/xhtml+xml,xml;q=0.9,*/*;q=0.8",
         }
 
-        async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
-            for site in target_sites:
-                platform = site["platform"]
-                url = site["url_template"].format(username=username)
+        async def _probe_site(client: httpx.AsyncClient, site: dict[str, str]) -> dict[str, Any]:
+            platform = site["platform"]
+            url = site["url_template"].format(username=username)
+            match_status: Literal["found", "not_found", "blocked", "error", "not_checked"] = "not_found"
+            status_code: int | None = None
+            title: str | None = None
+            error_reason: str | None = None
 
-                match_status: Literal["found", "not_found", "blocked", "error", "not_checked"] = (
-                    "not_found"
-                )
-                status_code: int | None = None
-                title: str | None = None
-                error_reason: str | None = None
+            try:
+                resp = await client.get(url, headers=headers, timeout=5.0)
+                status_code = resp.status_code
 
-                try:
-                    resp = await client.get(url, headers=headers)
-                    status_code = resp.status_code
-
-                    if resp.status_code == 200:
+                if resp.status_code == 200:
+                    body_lower = resp.text[:35000].lower()
+                    not_found_signs = [
+                        "page not found",
+                        "user not found",
+                        "doesn't exist",
+                        "nobody on reddit goes by that name",
+                        "sorry, this page isn't available",
+                        "the link you followed may be broken",
+                        "couldn't find this account",
+                    ]
+                    if any(sign in body_lower for sign in not_found_signs):
+                        match_status = "not_found"
+                    elif platform == "GitHub":
+                        match_status = "found"
+                        title = f"GitHub Profile: @{username}"
+                    elif f"@{username.lower()}" in body_lower or f"/{username.lower()}" in body_lower:
                         match_status = "found"
                         title = f"{platform} Profile: @{username}"
-                    elif resp.status_code in (403, 429):
-                        match_status = "blocked"
-                        error_reason = f"HTTP {resp.status_code} Access Blocked / Rate Limited"
-                    elif resp.status_code == 404:
-                        match_status = "not_found"
                     else:
                         match_status = "not_found"
-                except httpx.TimeoutException:
-                    match_status = "error"
-                    error_reason = "Request Timeout"
-                except httpx.RequestError as e:
-                    match_status = "error"
-                    error_reason = f"Network Error: {e!s}"
+                elif resp.status_code in (403, 429):
+                    match_status = "blocked"
+                    error_reason = f"HTTP {resp.status_code} Access Blocked / Rate Limited"
+                else:
+                    match_status = "not_found"
+            except httpx.TimeoutException:
+                match_status = "error"
+                error_reason = "Request Timeout"
+            except httpx.RequestError as e:
+                match_status = "error"
+                error_reason = f"Network Error: {e!s}"
 
-                match_obj = SocialProfileMatch(
-                    platform=platform,
-                    canonical_username=username,
-                    profile_url=url,
-                    status=match_status,
-                    status_code=status_code,
-                    title=title,
-                    error_reason=error_reason,
-                )
-                results.append(match_obj.model_dump())
+            return SocialProfileMatch(
+                platform=platform,
+                canonical_username=username,
+                profile_url=url,
+                status=match_status,
+                status_code=status_code,
+                title=title,
+                error_reason=error_reason,
+            ).model_dump()
 
-        return results
+        async with httpx.AsyncClient(timeout=5.5, follow_redirects=True) as client:
+            return list(await asyncio.gather(*(_probe_site(client, site) for site in target_sites)))
 
     async def _run_sherlock_cli_subprocess(self, username: str) -> list[dict[str, Any]] | None:
         """
         Executes sherlock CLI via isolated subprocess without shell invocation.
         Returns list of SocialProfileMatch dicts if CLI succeeds, or None if CLI unavailable.
         """
-        timeout = float(getattr(settings, "SHERLOCK_TIMEOUT_SECONDS", 20.0))
+        timeout = min(float(getattr(settings, "SHERLOCK_TIMEOUT_SECONDS", 20.0)), 18.0)
+
+        sherlock_bin = None
+        venv_bin = os.path.dirname(sys.executable)
+        cand_venv = os.path.join(venv_bin, "sherlock")
+        if os.path.isfile(cand_venv) and os.access(cand_venv, os.X_OK):
+            sherlock_bin = cand_venv
+        elif shutil.which("sherlock"):
+            sherlock_bin = shutil.which("sherlock")
+        elif os.path.isfile("/opt/homebrew/bin/sherlock"):
+            sherlock_bin = "/opt/homebrew/bin/sherlock"
+
+        if not sherlock_bin:
+            return None
+
+        cmd = [
+            sherlock_bin,
+            username,
+            "--timeout",
+            "3",
+            "--print-found",
+            "--no-color",
+            "--no-txt",
+        ]
+        max_sites = int(getattr(settings, "SHERLOCK_MAX_SITES_PER_RUN", 10))
+        if max_sites <= 20:
+            fast_sites = [
+                "GitHub", "Reddit", "Instagram", "TikTok", "Pinterest",
+                "Twitch", "YouTube", "Telegram", "Steam", "Keybase", "Gravatar", "GitLab"
+            ]
+            for sname in fast_sites:
+                cmd.extend(["--site", sname])
 
         try:
             proc = await asyncio.create_subprocess_exec(
-                sys.executable,
-                "-m",
-                "sherlock",
-                username,
-                "--timeout",
-                "5",
-                "--print-found",
+                *cmd,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
 
             stdout_bytes, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
-            if proc.returncode != 0:
+            if proc.returncode != 0 and proc.returncode != 1:
                 return None
 
-            stdout_str = stdout_bytes.decode("utf-8", errors="ignore")[:50000]
+            stdout_str = stdout_bytes.decode("utf-8", errors="ignore")[:80000]
             matches: list[dict[str, Any]] = []
 
             for line in stdout_str.splitlines():
@@ -346,5 +384,7 @@ class SherlockAdapter(OSINTToolProvider):
                             matches.append(match_obj.model_dump())
 
             return matches if matches else None
-        except (TimeoutError, FileNotFoundError, OSError, Exception):
+        except Exception as exc:
+            import logging
+            logging.getLogger(__name__).warning("Sherlock CLI subprocess failed or timed out: %s", exc)
             return None

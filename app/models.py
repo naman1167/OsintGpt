@@ -39,6 +39,9 @@ class Case(Base):
     branches: Mapped[list["InvestigationBranch"]] = relationship(
         back_populates="case", cascade="all, delete-orphan"
     )
+    conversations: Mapped[list["Conversation"]] = relationship(
+        back_populates="case", cascade="all, delete-orphan"
+    )
 
 
 
@@ -180,3 +183,49 @@ class InvestigationBranch(Base):
     completed_at: Mapped[datetime.datetime | None] = mapped_column(nullable=True)
 
     case: Mapped["Case"] = relationship(back_populates="branches")
+
+
+class Conversation(Base):
+    __tablename__ = "conversations"
+
+    id: Mapped[str] = mapped_column(primary_key=True, index=True)  # UUID
+    workspace_id: Mapped[str | None] = mapped_column(index=True, nullable=True)
+    case_id: Mapped[int | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), nullable=True)
+    title: Mapped[str] = mapped_column(nullable=False, default="New Investigation")
+    purpose: Mapped[str] = mapped_column(nullable=False, default="Victim Assistance")
+    initial_message: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    status: Mapped[str] = mapped_column(nullable=False, default="active")  # active, archived
+    phase: Mapped[str] = mapped_column(nullable=False, default="idle")
+    state_json: Mapped[str | None] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        default=datetime.datetime.utcnow, nullable=False
+    )
+    updated_at: Mapped[datetime.datetime] = mapped_column(
+        default=datetime.datetime.utcnow, onupdate=datetime.datetime.utcnow, nullable=False
+    )
+
+    case: Mapped[Optional["Case"]] = relationship(back_populates="conversations")
+    messages: Mapped[list["ChatMessage"]] = relationship(
+        back_populates="conversation", cascade="all, delete-orphan", order_by="ChatMessage.id"
+    )
+
+
+class ChatMessage(Base):
+    __tablename__ = "chat_messages"
+
+    id: Mapped[int] = mapped_column(primary_key=True, index=True)
+    message_id: Mapped[str] = mapped_column(unique=True, index=True, nullable=False)
+    conversation_id: Mapped[str] = mapped_column(
+        ForeignKey("conversations.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    case_id: Mapped[int | None] = mapped_column(ForeignKey("cases.id", ondelete="CASCADE"), nullable=True)
+    role: Mapped[str] = mapped_column(nullable=False)  # "user" | "ai" | "system" | "pivot"
+    content: Mapped[str] = mapped_column(Text, nullable=False)
+    message_type: Mapped[str] = mapped_column(default="text", nullable=False)  # text | plan | scan | pivot | followup
+    metadata_json: Mapped[str | None] = mapped_column(Text, nullable=True)  # JSON: pivots, follow-up chips, clues
+    created_at: Mapped[datetime.datetime] = mapped_column(
+        default=datetime.datetime.utcnow, nullable=False
+    )
+
+    conversation: Mapped["Conversation"] = relationship(back_populates="messages")
+

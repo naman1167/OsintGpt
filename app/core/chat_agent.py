@@ -406,6 +406,18 @@ class InvestigationChatState(BaseModel):
     queries_used: int = 0
     stop_requested: bool = False
     final_report: str | None = None
+    last_engagement: dict[str, Any] | None = None
+    last_chrono_timeline: dict[str, Any] | None = None
+    last_highlights: dict[str, Any] | None = None
+    last_media_forensics: dict[str, Any] | None = None
+    last_social_graph: dict[str, Any] | None = None
+    last_interest_profile: dict[str, Any] | None = None
+    last_platform_pivot: dict[str, Any] | None = None
+    last_financial_identifiers: dict[str, Any] | None = None
+    last_correlation: dict[str, Any] | None = None
+    last_recovery_telemetry: dict[str, Any] | None = None
+    last_handle_mutations: dict[str, Any] | None = None
+    last_facial_biometrics: dict[str, Any] | None = None
     created_at: str = Field(default_factory=lambda: datetime.datetime.now(datetime.UTC).isoformat())
 
 
@@ -826,16 +838,10 @@ def build_investigation_plan(
                 )
                 step_num += 1
 
-            # Step 2b: Osintgram Instagram deep reconnaissance (ONLY when targeting Instagram)
+            # Step 2b: Osintgram Instagram deep profile & bio/followers reconnaissance
             cap_osintgram = TOOL_CAPABILITIES.get("osintgram")
-            is_ig_target = (
-                getattr(c, "platform", None) == "instagram"
-                or "instagram" in objective.lower()
-                or "insta" in objective.lower()
-            )
             if (
-                is_ig_target
-                and cap_osintgram
+                cap_osintgram
                 and getattr(settings, "OSINTGRAM_ENABLED", True)
                 and step_num <= effective_budget
             ):
@@ -846,10 +852,10 @@ def build_investigation_plan(
                         input_type="username",
                         masked_input=masked,
                         raw_input=c_val,
-                        relevance_reason=f"Deep Instagram profile reconnaissance and follower/bio extraction for '{masked}'",
+                        relevance_reason=f"Deep Instagram profile reconnaissance: extract biography, followers count, posts count and public gallery for '{masked}'",
                         network_destination=cap_osintgram.external_data_destination,
                         risk_level=cap_osintgram.risk_level,
-                        expected_output="Instagram profile data, follower count, bio links, and business metadata",
+                        expected_output="Instagram verified profile, bio text, followers, following, posts metrics, and profile photo",
                     )
                 )
                 step_num += 1

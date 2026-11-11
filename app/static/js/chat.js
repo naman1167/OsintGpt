@@ -14,10 +14,19 @@ const State = {
   pollTimer: null,
   pollInterval: 1800,     // ms
   inputLocked: false,
+  abortController: null,
+  activeTypingId: null,
+  userStopped: false,
   selectedDepth: 1,       // 1 | 2 | 3 | 4
   selectedScope: "all",
   lastTargetQuery: "",
   extractedClues: [],
+  renderedCardKeys: new Set(),
+  mapInstance: null,
+  mapMarkersGroup: null,
+  activityChartInstance: null,
+  activeIntelTab: "footprint",
+  rawConversations: [],
 };
 
 // ────────────────────────────────────────────────────────────────
@@ -45,6 +54,17 @@ function initDom() {
   Dom.hubFootprintCount  = document.getElementById("hub-footprint-count");
   Dom.hubEngineStatus    = document.getElementById("hub-engine-status");
   Dom.hubEmptyState      = document.getElementById("hub-empty-state");
+
+  // New Chat Sidebar & Analytics DOM
+  Dom.chatSidebar        = document.getElementById("chat-sidebar");
+  Dom.sidebarChatList    = document.getElementById("sidebar-chat-list");
+  Dom.sidebarSearchInput = document.getElementById("sidebar-search-input");
+  Dom.sidebarTotalCases  = document.getElementById("sidebar-total-cases");
+  Dom.intelMapContainer  = document.getElementById("intel-map-container");
+  Dom.intelMapCount      = document.getElementById("intel-map-count");
+  Dom.activityCanvas     = document.getElementById("activity-chart-canvas");
+  Dom.networkContainer   = document.getElementById("intel-network-container");
+  Dom.networkSvg         = document.getElementById("network-graph-svg");
 }
 
 // ────────────────────────────────────────────────────────────────
@@ -367,17 +387,32 @@ function parseReportForFootprint(report) {
 // ────────────────────────────────────────────────────────────────
 document.addEventListener("DOMContentLoaded", () => {
   initDom();
+  initSidebar();
+  loadConversationsList();
   wireComposer();
   wireAttach();
   autoGrowTextarea();
   setStatus("ready", "READY");
+
+  // Check URL query for existing conversation parameter (?c=...)
+  const urlParams = new URLSearchParams(window.location.search);
+  const convParam = urlParams.get("c") || urlParams.get("conversation_id");
+  if (convParam) {
+    selectConversation(convParam);
+  }
 });
 
 // ────────────────────────────────────────────────────────────────
 // Composer wiring
 // ────────────────────────────────────────────────────────────────
 function wireComposer() {
-  Dom.sendBtn.addEventListener("click", handleSend);
+  Dom.sendBtn.addEventListener("click", () => {
+    if (State.inputLocked) {
+      handleStop();
+    } else {
+      handleSend();
+    }
+  });
 
   Dom.textarea.addEventListener("keydown", (e) => {
     if (e.key === "Enter" && !e.shiftKey) {
@@ -387,7 +422,9 @@ function wireComposer() {
   });
 
   Dom.textarea.addEventListener("input", () => {
-    Dom.sendBtn.disabled = Dom.textarea.value.trim() === "" || State.inputLocked;
+    if (!State.inputLocked) {
+      Dom.sendBtn.disabled = Dom.textarea.value.trim() === "";
+    }
   });
 
   if (Dom.stopBtn) {
@@ -434,23 +471,40 @@ async function handleSend() {
 // ────────────────────────────────────────────────────────────────
 // API calls
 // ────────────────────────────────────────────────────────────────
+function beginRequestAbort() {
+  if (State.abortController) {
+    try { State.abortController.abort(); } catch (_) {}
+  }
+  State.userStopped = false;
+  State.abortController = new AbortController();
+  return State.abortController.signal;
+}
+
 async function startConversation(text) {
   State.lastTargetQuery = text;
+  const signal = beginRequestAbort();
   lockInput("Analyzing clues…");
 
   const typingId = appendTyping();
 
   try {
-    const res = await postJson("/api/chat/conversations", { initial_message: text });
+    const res = await postJson("/api/chat/conversations", { initial_message: text }, { signal });
+    if (State.userStopped) return;
     removeElement(typingId);
 
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
+    if (State.userStopped) return;
     State.conversationId = data.conversation_id;
+    try {
+      window.history.replaceState(null, "", `/chat?c=${data.conversation_id}`);
+      loadConversationsList();
+    } catch (_) {}
 
     await handleServerResponse(data);
   } catch (err) {
     removeElement(typingId);
+    if (err.name === "AbortError" || State.userStopped) return;
     appendErrorMessage("Failed to start investigation: " + err.message);
     unlockInput();
   }
@@ -458,14 +512,17 @@ async function startConversation(text) {
 
 async function continueConversation(text) {
   State.lastTargetQuery = text;
+  const signal = beginRequestAbort();
   lockInput("Processing…");
   const typingId = appendTyping();
 
   try {
     const res = await postJson(
       `/api/chat/conversations/${State.conversationId}/messages`,
-      { content: text }
+      { content: text },
+      { signal }
     );
+    if (State.userStopped) return;
     removeElement(typingId);
 
     if (res.status === 404) {
@@ -476,9 +533,11 @@ async function continueConversation(text) {
 
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
+    if (State.userStopped) return;
     await handleServerResponse(data);
   } catch (err) {
     removeElement(typingId);
+    if (err.name === "AbortError" || State.userStopped) return;
     appendErrorMessage("Error: " + err.message);
     unlockInput();
   }
@@ -647,34 +706,50 @@ async function approvePlan(approved) {
   launchInlineLiveScan(allTargets, chosenDepth);
 
   // 4. Post approval to backend agent loop (running background tools & Gemini synthesis)
+  const signal = beginRequestAbort();
   lockInput(`Running Depth ${chosenDepth} Multi-Vector Investigation…`);
 
   try {
     const res = await postJson(
       `/api/chat/conversations/${State.conversationId}/approve`,
-      { approved: true, search_depth: chosenDepth }
+      { approved: true, search_depth: chosenDepth },
+      { signal }
     );
     completeFindingAnimation(findingAnimId);
+    if (State.userStopped) return;
 
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
+    if (State.userStopped) return;
     await handleServerResponse(data);
   } catch (err) {
     completeFindingAnimation(findingAnimId);
+    if (err.name === "AbortError" || State.userStopped) return;
     appendErrorMessage("Approval error: " + err.message);
     unlockInput();
   }
 }
 
 async function handleStop() {
-  if (!State.conversationId) return;
+  State.userStopped = true;
+  if (State.abortController) {
+    try { State.abortController.abort(); } catch (_) {}
+    State.abortController = null;
+  }
   clearPoll();
-  try {
-    await postJson(`/api/chat/conversations/${State.conversationId}/stop`, {});
-  } catch (_) {}
-  appendMessage("ai", "[PAUSED] Investigation paused. You can continue by sending a new message.");
+
+  if (State.activeTypingId) {
+    removeElement(State.activeTypingId);
+    State.activeTypingId = null;
+  }
+
+  if (State.conversationId) {
+    postJson(`/api/chat/conversations/${State.conversationId}/stop`, {}, { noAbort: true }).catch(() => {});
+  }
+
+  appendMessage("ai", "Stopped active prompt. Edit or send a new prompt anytime.");
   unlockInput();
-  setStatus("ready", "PAUSED");
+  setStatus("ready", "STOPPED");
 }
 
 async function startPolling() {
@@ -718,6 +793,116 @@ async function handleServerResponse(data, fromPoll = false) {
     appendMessage("ai", data.message);
   }
 
+  // Interactive Media & Visual Forensics Card
+  if (data.media_forensics) {
+    const mfKey = `mf-${data.media_forensics.image_url || (data.media_forensics.exif && data.media_forensics.exif.Make) || 'media'}`;
+    if (!State.renderedCardKeys.has(mfKey)) {
+      State.renderedCardKeys.add(mfKey);
+      appendMediaForensicsCard(data.media_forensics);
+    }
+  }
+
+  // Social Graph Intelligence Card
+  if (data.social_graph) {
+    const sgKey = `sg-${data.social_graph.username || ''}-${data.social_graph.action || ''}-${(data.social_graph.accounts || []).length}`;
+    if (!State.renderedCardKeys.has(sgKey)) {
+      State.renderedCardKeys.add(sgKey);
+      appendSocialGraphCard(data.social_graph);
+    }
+  }
+
+  // Interest Profile Intelligence Card
+  if (data.interest_profile) {
+    const ipKey = `ip-${data.interest_profile.username || ''}-${(data.interest_profile.interests || []).length}`;
+    if (!State.renderedCardKeys.has(ipKey)) {
+      State.renderedCardKeys.add(ipKey);
+      appendInterestCard(data.interest_profile);
+    }
+  }
+
+  // Interactive Engagement Card (Tagged, Comments, Likes)
+  if (data.engagement) {
+    const tpCount = (data.engagement.tagged_posts || (data.engagement.ledger && data.engagement.ledger.tagged_posts) || []).length;
+    const engKey = `eng-${data.engagement.username || ''}-${tpCount}-${(data.engagement.mined_comments || []).length}`;
+    if (!State.renderedCardKeys.has(engKey)) {
+      State.renderedCardKeys.add(engKey);
+      appendEngagementCard(data.engagement);
+    }
+    if (data.engagement.network_graph) {
+      renderNetworkGraph(data.engagement.network_graph);
+    }
+  }
+
+  // Chrono-Location Timeline Card (Where & When + Multi-Engine Reverse Search)
+  if (data.chrono_timeline) {
+    const tKey = `chrono-${data.chrono_timeline.username || ''}-${(data.chrono_timeline.posts || []).length}`;
+    if (!State.renderedCardKeys.has(tKey)) {
+      State.renderedCardKeys.add(tKey);
+      appendChronoTimelineCard(data.chrono_timeline);
+    }
+    if (data.chrono_timeline.map_markers && data.chrono_timeline.map_markers.length > 0) {
+      renderLocationMap(data.chrono_timeline.map_markers, data.chrono_timeline.travel_routes || data.travel_routes);
+    }
+    if (data.chrono_timeline.activity_analytics) {
+      renderActivityAnalytics(data.chrono_timeline.activity_analytics);
+    }
+    if (data.chrono_timeline.narrative || data.narrative) {
+      renderNarrativeStory(data.chrono_timeline.narrative || data.narrative);
+    }
+  }
+
+  // Multi-Platform Pivot Sweep Card & Tab
+  if (data.platform_pivot) {
+    renderPlatformPivot(data.platform_pivot);
+  }
+
+  // Instagram Password Recovery & Contact Telemetry
+  if (data.recovery_telemetry) {
+    const rKey = `rec-${data.recovery_telemetry.username || ''}-${data.recovery_telemetry.masked_email || ''}`;
+    if (!State.renderedCardKeys.has(rKey)) {
+      State.renderedCardKeys.add(rKey);
+      appendRecoveryTelemetryCard(data.recovery_telemetry);
+    }
+    renderRecoveryTelemetryIntel(data.recovery_telemetry);
+  }
+
+  // AI Handle Mutation & Evolution
+  if (data.handle_mutations) {
+    const mKey = `mut-${data.handle_mutations.root_handle || ''}-${data.handle_mutations.match_count || 0}`;
+    if (!State.renderedCardKeys.has(mKey)) {
+      State.renderedCardKeys.add(mKey);
+      appendHandleMutationCard(data.handle_mutations);
+    }
+  }
+
+  // Facial Biometric Verification Dossier
+  if (data.facial_biometrics) {
+    const bKey = `bio-${data.facial_biometrics.target_username || ''}-${data.facial_biometrics.match_confidence || 0}`;
+    if (!State.renderedCardKeys.has(bKey)) {
+      State.renderedCardKeys.add(bKey);
+      appendFacialBiometricCard(data.facial_biometrics);
+    }
+  }
+
+  // Automatic Tab Switch (e.g. Map or Story requested by user)
+  if (data.open_tab) {
+    switchIntelTab(data.open_tab);
+  }
+
+  // Story Highlights & Lifestyle Dossier Card
+  if (data.highlights) {
+    const hKey = `hl-${data.highlights.username || ''}-${(data.highlights.highlights || []).length}-${(data.highlights.story_items || []).length}`;
+    if (!State.renderedCardKeys.has(hKey)) {
+      State.renderedCardKeys.add(hKey);
+      appendStoryHighlightsCard(data.highlights);
+    }
+  }
+
+  // Dynamic Follow-up Action Chips
+  if (data.suggested_followups && data.suggested_followups.length > 0 && !fromPoll) {
+    appendFollowupChips(data.suggested_followups);
+  }
+
   // Osintgram Interactive Hub Card
   if (data.osintgram_hub && !fromPoll) {
     appendOsintgramHubCard(data.osintgram_hub);
@@ -742,6 +927,22 @@ async function handleServerResponse(data, fromPoll = false) {
   if (data.phase === "done") {
     clearPoll();
     State.phase = "done";
+
+    // Clean up live activity card so no spinning indicators persist
+    const liveCard = document.getElementById("live-activity-card");
+    if (liveCard) {
+      liveCard.querySelectorAll(".activity-icon.running").forEach(el => {
+        el.className = "activity-icon complete";
+        el.innerHTML = "✓";
+      });
+      liveCard.querySelectorAll(".activity-badge").forEach(el => {
+        if (el.textContent.trim().toLowerCase() === "running") {
+          el.textContent = "SUCCESS";
+          el.style = badgeStyle("complete");
+        }
+      });
+    }
+
     if (data.report) {
       appendReportCard(data.report);
       parseReportForFootprint(data.report);
@@ -805,6 +1006,7 @@ async function handleFileAttach(e) {
   }
 
   appendMessage("user", `[FILE ATTACHED] ${file.name} (${formatBytes(file.size)}) — local metadata analysis requested`);
+  const signal = beginRequestAbort();
   lockInput("Analyzing file locally…");
   const typingId = appendTyping();
 
@@ -814,14 +1016,21 @@ async function handleFileAttach(e) {
     const res = await fetch(`/api/chat/conversations/${State.conversationId}/attach`, {
       method: "POST",
       body: fd,
+      signal,
     });
     removeElement(typingId);
+    if (State.userStopped) return;
 
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
+    if (State.userStopped) return;
     await handleServerResponse(data);
   } catch (err) {
     removeElement(typingId);
+    if (err.name === "AbortError" || State.userStopped) {
+      e.target.value = "";
+      return;
+    }
     appendErrorMessage("File analysis error: " + err.message);
     unlockInput();
   }
@@ -890,6 +1099,7 @@ function appendMessage(role, text) {
 
 function appendTyping() {
   const id  = "typing-" + Date.now();
+  State.activeTypingId = id;
   const row = document.createElement("div");
   row.className = "message-row ai";
   row.id = id;
@@ -898,18 +1108,83 @@ function appendTyping() {
   avatar.className = "message-avatar ai-avatar";
   avatar.textContent = "OG";
 
-  const bubble = document.createElement("div");
-  bubble.className = "message-bubble";
-  bubble.innerHTML = `<div class="typing-indicator">
-    <div class="typing-dot"></div>
-    <div class="typing-dot"></div>
-    <div class="typing-dot"></div>
-  </div>`;
+  const phases = [
+    "Initializing intelligence graph…",
+    "Parsing selectors & target entities…",
+    "Orchestrating multi-source OSINT probes…",
+    "Correlating platform & breach telemetry…",
+    "Synthesizing evidence-backed dossier…"
+  ];
+  let phaseIndex = 0;
+  const startedAt = performance.now();
+
+  const card = document.createElement("div");
+  card.className = "og-thinking-card";
+  card.innerHTML = `
+    <div class="thinking-top-row">
+      <div class="thinking-orb-group">
+        <div class="thinking-orb-wrap" aria-hidden="true">
+          <svg class="thinking-orb-svg" viewBox="0 0 28 28">
+            <circle cx="14" cy="14" r="11.5" fill="none" stroke="rgba(16, 185, 129, 0.2)" stroke-width="1.8"></circle>
+            <circle cx="14" cy="14" r="11.5" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-linecap="round" stroke-dasharray="28 48"></circle>
+            <circle cx="14" cy="14" r="7.5" fill="none" stroke="var(--cyan)" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="13 36" opacity="0.85"></circle>
+          </svg>
+          <div class="thinking-orb-inner"></div>
+        </div>
+        <span class="thinking-title-shimmer">OsintGpt is thinking…</span>
+      </div>
+      <div class="thinking-right-meta">
+        <div class="thinking-waveform" aria-hidden="true">
+          <span class="thinking-wave-bar"></span>
+          <span class="thinking-wave-bar"></span>
+          <span class="thinking-wave-bar"></span>
+          <span class="thinking-wave-bar"></span>
+        </div>
+        <span class="thinking-timer" id="${id}-timer">0.0s</span>
+        <button type="button" class="thinking-stop-btn" title="Stop prompt" aria-label="Stop prompt" onclick="handleStop()">
+          <svg viewBox="0 0 24 24" width="8" height="8" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          <span>Stop</span>
+        </button>
+      </div>
+    </div>
+    <div class="thinking-phase-row" id="${id}-phase">
+      <span>${phases[0]}</span>
+    </div>
+  `;
 
   row.appendChild(avatar);
-  row.appendChild(bubble);
+  row.appendChild(card);
   Dom.stream.appendChild(row);
   scrollBottom();
+
+  const timerEl = card.querySelector(`#${id}-timer`);
+  const phaseEl = card.querySelector(`#${id}-phase`);
+
+  const timerInterval = setInterval(() => {
+    if (!timerEl || !document.body.contains(row)) return;
+    const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
+    timerEl.textContent = `${elapsed}s`;
+  }, 100);
+
+  const phaseInterval = setInterval(() => {
+    if (!phaseEl || !document.body.contains(row)) return;
+    phaseIndex = (phaseIndex + 1) % phases.length;
+    phaseEl.classList.add("swap");
+    setTimeout(() => {
+      if (!phaseEl || !document.body.contains(row)) return;
+      phaseEl.innerHTML = `<span>${phases[phaseIndex]}</span>`;
+      phaseEl.classList.remove("swap");
+    }, 150);
+  }, 1800);
+
+  row._cleanupThinking = () => {
+    clearInterval(timerInterval);
+    clearInterval(phaseInterval);
+    if (State.activeTypingId === id) {
+      State.activeTypingId = null;
+    }
+  };
+
   return id;
 }
 
@@ -1470,6 +1745,7 @@ async function executeOsintgramCmd(username, command) {
 
   // Render user command in chat
   appendMessage("user", `${command}`);
+  const signal = beginRequestAbort();
   lockInput(`Running Osintgram ${command}…`);
   const typingId = appendTyping();
 
@@ -1477,14 +1753,17 @@ async function executeOsintgramCmd(username, command) {
     const res = await postJson(`/api/chat/conversations/${State.conversationId}/osintgram`, {
       command: command,
       username: username
-    });
+    }, { signal });
     removeElement(typingId);
+    if (State.userStopped) return;
     unlockInput();
     if (!res.ok) throw new Error(await res.text());
     const data = await res.json();
+    if (State.userStopped) return;
     await handleServerResponse(data);
   } catch (err) {
     removeElement(typingId);
+    if (err.name === "AbortError" || State.userStopped) return;
     unlockInput();
     appendErrorMessage("Osintgram execution error: " + err.message);
   }
@@ -1520,15 +1799,17 @@ function upsertActivityCard(activities) {
   // Re-render activities
   card.innerHTML = "";
   for (const a of activities) {
-    const status = a.status || "idle";
+    let status = a.status || "idle";
+    if (status === "done" || status === "success") status = "complete";
     const icon   = statusIcon(status);
     const badgeColor = badgeStyle(status);
+    const labelText = a.label || a.message || a.step || a.name || a.title || "Executing investigative task...";
 
     const arow = document.createElement("div");
     arow.className = "activity-row";
     arow.innerHTML = `
       <div class="activity-icon ${status}">${icon}</div>
-      <div class="activity-label">${escapeHtml(a.label)}</div>
+      <div class="activity-label">${escapeHtml(labelText)}</div>
       ${a.badge ? `<span class="activity-badge" style="${badgeColor}">${escapeHtml(a.badge)}</span>` : ""}
     `;
 
@@ -1621,9 +1902,18 @@ function appendReportCard(report) {
 // ────────────────────────────────────────────────────────────────
 // Status + lock helpers
 // ────────────────────────────────────────────────────────────────
+const OG_SEND_BTN_HTML = '<span>Send</span><svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>';
+const OG_STOP_BTN_HTML = '<svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2"/></svg><span>Stop</span>';
+
 function lockInput(label = "Working…") {
   State.inputLocked = true;
-  Dom.sendBtn.disabled = true;
+  if (Dom.sendBtn) {
+    Dom.sendBtn.disabled = false;
+    Dom.sendBtn.classList.add("is-stopping");
+    Dom.sendBtn.setAttribute("aria-label", "Stop active prompt");
+    Dom.sendBtn.innerHTML = OG_STOP_BTN_HTML;
+  }
+  if (Dom.stopBtn) Dom.stopBtn.style.display = "inline-flex";
   Dom.textarea.disabled = true;
   if (Dom.headerStatus) Dom.headerStatus.textContent = label;
   if (Dom.statusDot) {
@@ -1635,7 +1925,13 @@ function unlockInput() {
   State.inputLocked = false;
   Dom.textarea.disabled = false;
   Dom.textarea.focus();
-  Dom.sendBtn.disabled = Dom.textarea.value.trim() === "";
+  if (Dom.sendBtn) {
+    Dom.sendBtn.classList.remove("is-stopping");
+    Dom.sendBtn.setAttribute("aria-label", "Send");
+    Dom.sendBtn.innerHTML = OG_SEND_BTN_HTML;
+    Dom.sendBtn.disabled = Dom.textarea.value.trim() === "";
+  }
+  if (Dom.stopBtn) Dom.stopBtn.style.display = "none";
 }
 
 function setStatus(type, label) {
@@ -1660,27 +1956,969 @@ function hideWelcome() {
 // Toast
 // ────────────────────────────────────────────────────────────────
 function toast(msg, type = "info") {
+  if (!Dom.toasts) return;
   const el = document.createElement("div");
   el.className = `toast ${type}`;
+  el.setAttribute("data-state", "entering");
   el.textContent = msg;
   Dom.toasts.appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      el.setAttribute("data-state", "open");
+    });
+  });
+
+  setTimeout(() => {
+    if (!el.parentNode) return;
+    el.setAttribute("data-state", "closing");
+    setTimeout(() => {
+      if (el.parentNode) el.remove();
+    }, 240);
+  }, 3800);
+}
+
+function appendFollowupChips(followups) {
+  if (!followups || !Array.isArray(followups) || followups.length === 0) return;
+  const container = document.createElement("div");
+  container.className = "followup-chips-container";
+
+  const title = document.createElement("div");
+  title.className = "followup-title";
+  title.innerHTML = "⚡ RECOMMENDED NEXT PIVOTS & FOLLOW-UPS:";
+  container.appendChild(title);
+
+  const row = document.createElement("div");
+  row.className = "followup-chips-row";
+
+  followups.forEach(item => {
+    const text = typeof item === "string" ? item : (item.label || item.text || item.title || "");
+    if (!text) return;
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "followup-chip-btn";
+    btn.innerHTML = `<span>🔍</span> ${escapeHtml(text)}`;
+    btn.onclick = () => {
+      const q = typeof item === "string" ? item : (item.target ? `Investigate @${item.target}` : text);
+      const targetInput = Dom.textarea || document.getElementById("composer-textarea");
+      if (targetInput) {
+        targetInput.value = q;
+        targetInput.focus();
+        handleSend();
+      }
+    };
+    row.appendChild(btn);
+  });
+
+  container.appendChild(row);
+  Dom.stream.appendChild(container);
+  scrollBottom();
+}
+
+function appendMediaForensicsCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "media-forensics-card";
+
+  const exif = data.exif || {};
+  const vision = data.vision || {};
+  const rev = data.reverse_search || {};
+
+  let gpsHtml = "";
+  if (exif.gps && exif.gps.latitude && exif.gps.longitude) {
+    gpsHtml = `
+      <div class="exif-gps-row" style="margin-top:0.4rem;padding:0.4rem;background:rgba(0,255,102,0.06);border:1px solid rgba(0,255,102,0.25);border-radius:4px">
+        <span>📍 <b>Embedded GPS:</b> ${escapeHtml(String(exif.gps.latitude))}, ${escapeHtml(String(exif.gps.longitude))}</span>
+        <a href="${escapeHtml(exif.gps.maps_url)}" target="_blank" rel="noopener noreferrer" class="btn-gps-map" style="margin-left:0.5rem;color:var(--cyan);font-weight:700">[ 🗺️ Open in Google Maps ]</a>
+      </div>
+    `;
+  }
+
+  let exifDetailsHtml = "";
+  if (exif.has_exif) {
+    exifDetailsHtml = `
+      <div class="forensics-detail-item"><b>Camera:</b> ${escapeHtml(exif.camera_make || '')} ${escapeHtml(exif.camera_model || 'N/A')}</div>
+      <div class="forensics-detail-item"><b>Capture Date:</b> ${escapeHtml(exif.datetime_original || 'N/A')}</div>
+      <div class="forensics-detail-item"><b>Software:</b> ${escapeHtml(exif.software || 'N/A')}</div>
+      <div class="forensics-detail-item"><b>Dimensions:</b> ${escapeHtml(exif.dimensions || 'N/A')} (${escapeHtml(exif.format || '')})</div>
+      ${gpsHtml}
+    `;
+  } else {
+    exifDetailsHtml = `
+      <div class="forensics-note-tag" style="color:var(--text-muted);font-size:0.75rem;margin-bottom:0.3rem">// ${escapeHtml(exif.note || "EXIF stripped by platform CDN for privacy")}</div>
+      <div class="forensics-detail-item" style="font-size:0.75rem"><b>Dimensions:</b> ${escapeHtml(exif.dimensions || 'N/A')} (${escapeHtml(exif.format || '')})</div>
+    `;
+  }
+
+  let ocrHtml = "";
+  if (vision.ocr_text && vision.ocr_text.length > 0) {
+    const ocrChips = vision.ocr_text.map(t => {
+      return `<button type="button" class="ocr-word-chip" onclick="if(Dom.input){Dom.input.value='Investigate keyword ${escapeHtml(t)}';sendMessage();}">${escapeHtml(t)}</button>`;
+    }).join(" ");
+    ocrHtml = `
+      <div class="forensics-sub-block" style="margin-top:0.6rem">
+        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--cyan);font-weight:700">📝 TRANSCRIBED VISIBLE OCR TEXT:</div>
+        <div class="ocr-chips-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.3rem">${ocrChips}</div>
+      </div>
+    `;
+  }
+
+  let landmarksHtml = "";
+  if (vision.landmarks && vision.landmarks.length > 0) {
+    landmarksHtml = `
+      <div class="forensics-sub-block" style="margin-top:0.6rem">
+        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--emerald);font-weight:700">🏛️ RECOGNIZED LANDMARKS / GEOGRAPHY:</div>
+        <div class="landmarks-list" style="font-size:0.8rem;color:#f0fdf4;margin-top:0.2rem">${escapeHtml(vision.landmarks.join(" • "))}</div>
+      </div>
+    `;
+  }
+
+  const matchedProfiles = data.matched_profiles || [];
+  let profilesHtml = "";
+  if (matchedProfiles.length > 0) {
+    const pBadges = matchedProfiles.map(p => {
+      let icon = "🌐";
+      const pLow = (p.platform || "").toLowerCase();
+      if (pLow.includes("pinterest")) icon = "📌";
+      else if (pLow.includes("threads")) icon = "🧵";
+      else if (pLow.includes("telegram")) icon = "✈️";
+      else if (pLow.includes("github")) icon = "🐙";
+      else if (pLow.includes("reddit")) icon = "🤖";
+      else if (pLow.includes("youtube")) icon = "▶️";
+      else if (pLow.includes("linktree")) icon = "🌳";
+      else if (pLow.includes("linkedin")) icon = "💼";
+      else if (pLow.includes("twitter")) icon = "🐦";
+      else if (pLow.includes("facebook")) icon = "📘";
+
+      return `
+        <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer" class="matched-profile-badge" title="Open verified ${escapeHtml(p.platform)} profile">
+          <span>${icon}</span>
+          <span style="font-weight:700">${escapeHtml(p.platform)}</span>: @${escapeHtml(p.username)}
+          <span style="opacity:0.7">↗</span>
+        </a>
+      `;
+    }).join(" ");
+
+    profilesHtml = `
+      <div class="forensics-sub-block" style="margin-top:0.7rem;padding:0.6rem;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.25);border-radius:4px">
+        <div style="font-size:0.72rem;color:var(--cyan);font-weight:800;display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
+          <span>🌐 DISCOVERED ACTIVE PROFILES (CROSS-PLATFORM):</span>
+          <span class="hud-badge" style="background:rgba(56,189,248,0.15);color:#38bdf8;padding:1px 5px;font-size:0.62rem">${matchedProfiles.length} verified</span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pBadges}</div>
+      </div>
+    `;
+  }
+
+  const reverseMatches = data.reverse_matches || [];
+  let matchesHtml = "";
+  if (reverseMatches.length > 0) {
+    const topMatches = reverseMatches.slice(0, 6);
+    const mRows = topMatches.map(m => {
+      return `
+        <div class="reverse-match-row">
+          <span class="rev-match-platform">${escapeHtml(m.platform || 'Web')}</span>
+          <span class="rev-match-domain">${escapeHtml(m.domain || '')}</span>
+          <span style="color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:240px">${escapeHtml(m.title || '')}</span>
+          <a href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" class="rev-match-link">[ View Source ↗ ]</a>
+        </div>
+      `;
+    }).join("");
+
+    matchesHtml = `
+      <div class="forensics-sub-block" style="margin-top:0.7rem;padding:0.6rem;background:rgba(16,185,129,0.05);border:1px solid rgba(16,185,129,0.25);border-radius:4px">
+        <div style="font-size:0.72rem;color:#10b981;font-weight:800;display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
+          <span>🔷 BING VISUAL SEARCH — WEB COPIES & DOMAINS:</span>
+          <span class="hud-badge" style="background:rgba(16,185,129,0.15);color:#10b981;padding:1px 5px;font-size:0.62rem">${reverseMatches.length} web matches</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:0.25rem">${mRows}</div>
+      </div>
+    `;
+  }
+
+  const summaryText = data.autonomous_summary || vision.visual_summary || "Multi-engine reverse image search completed.";
+
+  card.innerHTML = `
+    <div class="media-forensics-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,255,102,0.2);padding-bottom:0.5rem;margin-bottom:0.75rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">📷</span>
+        <span style="color:#00ff66;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">VISUAL FORENSICS & REVERSE SEARCH</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,255,102,0.12);border:1px solid rgba(0,255,102,0.3);color:#00ff66;border-radius:3px">VERIFIED ASSET</span>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.75rem;margin-bottom:0.5rem">
+      <div class="forensics-box">
+        <div class="forensics-box-title" style="color:var(--emerald)">EXIF METADATA</div>
+        ${exifDetailsHtml}
+      </div>
+      <div class="forensics-box">
+        <div class="forensics-box-title" style="color:var(--cyan)">1-CLICK REVERSE SEARCH</div>
+        <div class="reverse-search-btn-group" style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.4rem">
+          <a href="${escapeHtml(rev.google_lens || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn google" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(66,133,244,0.12);color:#60a5fa;border:1px solid rgba(66,133,244,0.4);text-decoration:none;font-weight:600">
+            🔍 Google Lens
+          </a>
+          <a href="${escapeHtml(rev.yandex_images || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn yandex" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(255,0,0,0.12);color:#f87171;border:1px solid rgba(255,0,0,0.4);text-decoration:none;font-weight:600">
+            🇷🇺 Yandex Visual
+          </a>
+          <a href="${escapeHtml(rev.bing_visual || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn bing" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(0,164,239,0.12);color:#38bdf8;border:1px solid rgba(0,164,239,0.4);text-decoration:none;font-weight:600">
+            🔷 Bing Visual
+          </a>
+          <a href="${escapeHtml(rev.tineye || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn tineye" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(168,85,247,0.12);color:#c084fc;border:1px solid rgba(168,85,247,0.4);text-decoration:none;font-weight:600">
+            🤖 TinEye
+          </a>
+        </div>
+      </div>
+    </div>
+
+    ${profilesHtml}
+    ${matchesHtml}
+    ${ocrHtml}
+    ${landmarksHtml}
+
+    <div class="forensics-summary-bar" style="margin-top:0.75rem;padding:0.5rem 0.75rem;background:rgba(0,255,102,0.05);border-left:3px solid var(--emerald);border-radius:3px;font-size:0.76rem;color:#e2e8f0;line-height:1.45">
+      <div style="font-size:0.7rem;color:#10b981;font-weight:800;margin-bottom:0.2rem">🤖 AUTONOMOUS MULTI-ENGINE REVERSE SEARCH DOSSIER:</div>
+      <span>${escapeHtml(summaryText)}</span>
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendSocialGraphCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "social-graph-card";
+
+  const uname = data.username || "target";
+  const action = data.action || "followings";
+  const label = action === "followings" ? "Following Network" : "Followers Network";
+  const count = data.count || (data.accounts ? data.accounts.length : 0);
+  const celebs = (data.celebrity_classification && data.celebrity_classification.celebrities) || [];
+  const brands = (data.celebrity_classification && data.celebrity_classification.brands) || [];
+
+  let celebsHtml = "";
+  if (celebs.length > 0) {
+    const celebPills = celebs.map(c => {
+      const fc = c.follower_count ? ` <span style="opacity:0.75;font-size:0.7rem">(${Number(c.follower_count).toLocaleString()} flw)</span>` : "";
+      return `<button type="button" class="celebrity-pill" onclick="if(Dom.input){Dom.input.value='Investigate celebrity account @${escapeHtml(c.username)}';sendMessage();}">${escapeHtml(c.label)} <b>@${escapeHtml(c.username)}</b>${fc}</button>`;
+    }).join(" ");
+    celebsHtml = `
+      <div class="social-sub-block" style="margin-top:0.75rem">
+        <div class="social-sub-label" style="font-size:0.74rem;color:#f59e0b;font-weight:700">🌟 NOTABLE CELEBRITY CONNECTIONS (${celebs.length}):</div>
+        <div class="celeb-pills-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem">${celebPills}</div>
+      </div>
+    `;
+  }
+
+  let brandsHtml = "";
+  if (brands.length > 0) {
+    const brandPills = brands.map(b => {
+      return `<button type="button" class="brand-pill" onclick="if(Dom.input){Dom.input.value='Investigate brand @${escapeHtml(b.username)}';sendMessage();}">🏢 @${escapeHtml(b.username)}</button>`;
+    }).join(" ");
+    brandsHtml = `
+      <div class="social-sub-block" style="margin-top:0.6rem">
+        <div class="social-sub-label" style="font-size:0.74rem;color:#38bdf8;font-weight:700">🏢 BRANDS & ORGANISATIONS:</div>
+        <div class="brand-pills-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.3rem">${brandPills}</div>
+      </div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div class="social-graph-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,217,255,0.25);padding-bottom:0.5rem;margin-bottom:0.75rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">🌐</span>
+        <span style="color:#00d9ff;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">INSTAGRAM SOCIAL GRAPH</span>
+        <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.3);color:#00d9ff;border-radius:3px">${escapeHtml(label.toUpperCase())}</span>
+      </div>
+      <span style="color:var(--text-muted);font-size:0.75rem">Target: <b>@${escapeHtml(uname)}</b> | ${Number(count).toLocaleString()} accounts</span>
+    </div>
+    ${celebsHtml}
+    ${brandsHtml}
+    <div style="margin-top:0.65rem;font-size:0.72rem;color:var(--text-muted)">
+      💡 Click any handle to pivot and launch an instant deep scan on that account.
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendInterestCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "interest-profile-card";
+
+  const interests = data.interests || data.top_interests || (data.profile && (data.profile.interests || data.profile.top_interests)) || [];
+  const aiSummary = data.ai_summary || (data.profile && data.profile.ai_summary) || "";
+  const conf = (data.confidence || (data.profile && data.profile.confidence) || "MEDIUM").toUpperCase();
+
+  if (interests.length === 0 && !aiSummary) return;
+
+  let interestPillsHtml = "";
+  if (interests.length > 0) {
+    const pills = interests.map(i => {
+      return `<span class="interest-cluster-pill">${escapeHtml(i)}</span>`;
+    }).join(" ");
+    interestPillsHtml = `
+      <div style="margin-top:0.6rem">
+        <div style="font-size:0.72rem;color:#00ff66;font-weight:700;margin-bottom:0.35rem">🎯 DETECTED INTEREST CLUSTERS:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
+      </div>
+    `;
+  }
+
+  let summaryHtml = "";
+  if (aiSummary) {
+    summaryHtml = `
+      <div style="margin-top:0.75rem;padding:0.5rem 0.75rem;background:rgba(16,185,129,0.06);border-left:3px solid #10b981;border-radius:3px">
+        <div style="font-size:0.72rem;color:#10b981;font-weight:700;margin-bottom:0.25rem">🤖 AI PERSONA SYNTHESIS:</div>
+        <div style="font-size:0.8rem;color:#e2e8f0;line-height:1.45">${escapeHtml(aiSummary)}</div>
+      </div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div class="interest-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(16,185,129,0.25);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">🧠</span>
+        <span style="color:#10b981;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">PERSONA & INTEREST INTELLIGENCE</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);color:#10b981;border-radius:3px">CONFIDENCE: ${escapeHtml(conf)}</span>
+    </div>
+    ${interestPillsHtml}
+    ${summaryHtml}
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendEngagementCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "engagement-intelligence-card";
+
+  const uname = data.username || "target";
+  const tagged = data.tagged_analysis || {};
+  const cmts = data.comments_analysis || {};
+  const lk = data.likes_metrics || {};
+  const events = (data.summary && data.summary.detected_events) || tagged.detected_events || [];
+  const collabs = (data.summary && data.summary.top_collaborators) || [];
+  const commenters = (data.summary && data.summary.top_commenters) || [];
+
+  let eventsHtml = "";
+  if (events.length > 0) {
+    const pills = events.map(e => `<span class="tagged-event-pill">🏷️ ${escapeHtml(e)}</span>`).join(" ");
+    eventsHtml = `
+      <div style="margin-top:0.6rem">
+        <div style="font-size:0.72rem;color:#c084fc;font-weight:700;margin-bottom:0.35rem">🏷️ TAGGED EVENTS & CONTEXT:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
+      </div>
+    `;
+  }
+
+  let collabsHtml = "";
+  if (collabs.length > 0) {
+    const pills = collabs.map(c => `<button type="button" class="collaborator-pill" onclick="if(Dom.input){Dom.input.value='Deep scan handle @${escapeHtml(c)}';sendMessage();}">👥 @${escapeHtml(c)}</button>`).join(" ");
+    collabsHtml = `
+      <div style="margin-top:0.6rem">
+        <div style="font-size:0.72rem;color:#00d9ff;font-weight:700;margin-bottom:0.35rem">🤝 FREQUENT TAGGERS & COLLABORATORS:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
+      </div>
+    `;
+  }
+
+  let commentersHtml = "";
+  if (commenters.length > 0) {
+    const pills = commenters.map(u => `<button type="button" class="commenter-bubble" onclick="if(Dom.input){Dom.input.value='Investigate commenter @${escapeHtml(u)}';sendMessage();}">💬 @${escapeHtml(u)}</button>`).join(" ");
+    commentersHtml = `
+      <div style="margin-top:0.6rem">
+        <div style="font-size:0.72rem;color:#10b981;font-weight:700;margin-bottom:0.35rem">💬 INNER CIRCLE / TOP COMMENTERS:</div>
+        <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
+      </div>
+    `;
+  }
+
+  let statsHtml = "";
+  const postsCount = lk.posts_audited || 0;
+  if (postsCount > 0) {
+    statsHtml = `
+      <div class="engagement-stat-grid">
+        <div class="engagement-stat-cell">
+          <div class="engagement-stat-val">${Number(lk.total_likes || 0).toLocaleString()}</div>
+          <div class="engagement-stat-lbl">Total Likes</div>
+        </div>
+        <div class="engagement-stat-cell">
+          <div class="engagement-stat-val">${Number(lk.avg_likes || 0).toLocaleString()}</div>
+          <div class="engagement-stat-lbl">Avg / Post</div>
+        </div>
+        <div class="engagement-stat-cell">
+          <div class="engagement-stat-val">${Number(tagged.total_tagged_posts || (data.tagged_posts && data.tagged_posts.length) || 0).toLocaleString()}</div>
+          <div class="engagement-stat-lbl">Tagged Posts</div>
+        </div>
+      </div>
+    `;
+  }
+
+  // ── Authentic Tagged Candids & Photos Ledger ──────────────────────────────
+  const taggedPosts = data.tagged_posts || (data.ledger && data.ledger.tagged_posts) || (data.summary && data.summary.tagged_posts) || [];
+  let candidsHtml = "";
+  if (taggedPosts.length > 0) {
+    const cards = taggedPosts.slice(0, 12).map((tp, idx) => {
+      const auth = (tp.author && tp.author.username) || tp.author || "user";
+      const authUrl = `https://www.instagram.com/${escapeHtml(auth)}/`;
+      const dateStr = tp.taken_at_utc || "Recent";
+      const locName = (tp.location && tp.location.name) || tp.location || "";
+      const mapsUrl = tp.location && tp.location.maps_url;
+      const locTag = locName ? `<a href="${escapeHtml(mapsUrl || '#')}" target="_blank" rel="noopener noreferrer" class="tagged-candid-loc">📍 ${escapeHtml(locName)}</a>` : "";
+
+      const capText = tp.caption ? `<div class="tagged-candid-caption">"${escapeHtml(tp.caption)}"</div>` : "";
+
+      const coTags = (tp.co_tagged_users || []).filter(u => {
+        const un = (u.username || u || '').toLowerCase();
+        return un && un !== uname.toLowerCase();
+      }).map(u => {
+        const uName = u.username || u;
+        return `<a href="https://www.instagram.com/${escapeHtml(uName)}/" target="_blank" rel="noopener noreferrer" class="tagged-candid-cotag-pill">👥 @${escapeHtml(uName)}</a>`;
+      }).join(" ");
+      const coTagsRow = coTags ? `<div class="tagged-candid-cotags"><span>Co-Tagged:</span> ${coTags}</div>` : "";
+
+      const vis = tp.vision || {};
+      let visionHtml = "";
+      if (vis.scene_brief && vis.scene_brief !== "No direct media preview available.") {
+        visionHtml += `<div class="tagged-candid-vision-brief">🤖 <em>${escapeHtml(vis.scene_brief)}</em></div>`;
+      }
+      if (vis.setting && vis.setting !== "Unknown" && vis.setting !== "Instagram Post / Story") {
+        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#38bdf8">🏛️ <strong>Setting:</strong> ${escapeHtml(vis.setting)}</div>`;
+      }
+      if (vis.ocr_text && vis.ocr_text.length > 0) {
+        const ocrPills = vis.ocr_text.slice(0, 4).map(t => `<span class="tagged-ocr-pill">🔤 ${escapeHtml(t)}</span>`).join(" ");
+        visionHtml += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ocrPills}</div>`;
+      }
+      if (vis.attire_and_style && vis.attire_and_style !== "Casual attire") {
+        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#f472b6">👔 <strong>Attire:</strong> ${escapeHtml(vis.attire_and_style)}</div>`;
+      }
+
+      const rev = tp.reverse_search || {};
+      const imgUrl = tp.image_url || "";
+      const postUrl = tp.post_url || "";
+      const cardTitle = `Candid #${idx + 1} — @${auth}`;
+      const cardSub = `${dateStr} ${locName ? '• ' + locName : ''}`;
+
+      const imgTag = imgUrl
+        ? `<div class="tagged-candid-thumb-wrap" onclick="openImageLightbox('${escapeHtml(imgUrl)}', '${escapeHtml(cardTitle)}', '${escapeHtml(cardSub)}', '${escapeHtml(postUrl)}', ${escapeHtml(JSON.stringify(rev))})" title="Click to view full photo">
+             <img src="${escapeHtml(imgUrl)}" class="tagged-candid-thumb-img" alt="Candid photo" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.innerHTML='<span style=\\'font-size:1.8rem\\'>📸</span>'">
+             <span class="tagged-candid-zoom-badge">🔍 Zoom</span>
+           </div>`
+        : `<span style="font-size:1.8rem">📸</span>`;
+
+      let revBar = `
+        <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:0.4rem">
+          ${postUrl ? `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px;background:rgba(255,255,255,0.08);color:#f8fafc">🔗 View Post</a>` : ''}
+          ${rev.google_lens && rev.google_lens !== '#' ? `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px">🔍 Google Lens</a>` : ''}
+          ${rev.yandex_images && rev.yandex_images !== '#' ? `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.64rem;padding:3px 8px">🇷🇺 Yandex</a>` : ''}
+          ${rev.bing_visual && rev.bing_visual !== '#' ? `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.64rem;padding:3px 8px">🔷 Bing</a>` : ''}
+        </div>
+      `;
+
+      return `
+        <div class="tagged-candid-card">
+          <div class="tagged-candid-thumb-box">${imgTag}</div>
+          <div class="tagged-candid-content">
+            <div class="tagged-candid-author-bar">
+              <span style="font-size:0.75rem;font-weight:700">Uploaded by <a href="${authUrl}" target="_blank" rel="noopener noreferrer" class="tagged-candid-author">@${escapeHtml(auth)}</a></span>
+              <span class="tagged-candid-date">🕒 ${escapeHtml(dateStr)}</span>
+            </div>
+            ${locTag}
+            ${capText}
+            ${visionHtml}
+            ${coTagsRow}
+            ${revBar}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    candidsHtml = `
+      <div class="tagged-candids-section">
+        <div style="font-size:0.75rem;color:#c084fc;font-weight:700;margin-bottom:0.4rem">📸 AUTHENTIC TAGGED CANDIDS & PHOTOS LEDGER (${taggedPosts.length} detected):</div>
+        <div class="tagged-candids-grid">${cards}</div>
+      </div>
+    `;
+  }
+
+  // ── Outbound Comments & Conversations Feed ────────────────────────────────
+  const minedComments = data.mined_comments || (data.ledger && data.ledger.mined_comments) || [];
+  let commentsHtml = "";
+  if (minedComments.length > 0) {
+    const cBubbles = minedComments.slice(0, 15).map(c => {
+      const isTarget = c.is_target;
+      const bubbleClass = isTarget ? "target-authored" : "peer-mention";
+      const icon = isTarget ? "👤 Target Authored Comment:" : "💬 Peer Mention / Banter:";
+      const targetLabel = isTarget
+        ? `<strong style="color:#38bdf8">@${escapeHtml(c.author)}</strong> on <a href="https://www.instagram.com/${escapeHtml(c.post_author)}/" target="_blank" rel="noopener noreferrer" style="color:#c084fc;font-weight:700">@${escapeHtml(c.post_author)}</a>'s post`
+        : `<strong style="color:#c084fc">@${escapeHtml(c.author)}</strong> mentioned target on <a href="https://www.instagram.com/${escapeHtml(c.post_author)}/" target="_blank" rel="noopener noreferrer" style="color:#94a3b8">@${escapeHtml(c.post_author)}</a>'s post`;
+
+      const link = c.post_url ? `<a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-weight:600;font-size:0.65rem">[🔗 View Post]</a>` : "";
+
+      const postCap = c.post_caption ? `<div class="tagged-comment-post-caption">📝 "${escapeHtml(c.post_caption)}"</div>` : "";
+
+      let thumbHtml = "";
+      if (c.post_image) {
+        const safeImg = escapeHtml(c.post_image);
+        const safeTitle = escapeHtml(`Comment on @${c.post_author}'s post`);
+        const safeSub = escapeHtml(`"${c.text}" — ${c.created_at_utc || ''}`);
+        const safePostUrl = escapeHtml(c.post_url || '');
+        thumbHtml = `
+          <div class="tagged-comment-thumb" onclick="openImageLightbox('${safeImg}', '${safeTitle}', '${safeSub}', '${safePostUrl}', {})" title="Click to view post image">
+            <img src="${safeImg}" alt="Post image" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.style.display='none'">
+          </div>
+        `;
+      }
+
+      return `
+        <div class="tagged-comment-card ${bubbleClass}">
+          ${thumbHtml}
+          <div class="tagged-comment-body">
+            <div class="tagged-comment-header">
+              <span>${icon} ${targetLabel}</span>
+              <div style="display:flex;align-items:center;gap:0.4rem">
+                <span style="color:#64748b;font-size:0.65rem">${escapeHtml(c.created_at_utc || '')}</span>
+                ${link}
+              </div>
+            </div>
+            ${postCap}
+            <div class="tagged-comment-quote">💬 "${escapeHtml(c.text)}"</div>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    commentsHtml = `
+      <div class="tagged-comments-section">
+        <div style="font-size:0.75rem;color:#34d399;font-weight:700;margin-bottom:0.4rem">💬 DISCOVERED TARGET COMMENTS & CONVERSATIONS (${minedComments.length} found):</div>
+        <div class="tagged-comments-list">${cBubbles}</div>
+      </div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(168,85,247,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">🤝</span>
+        <span style="color:#c084fc;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">INTERACTIVE ENGAGEMENT & TAGS</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(168,85,247,0.12);border:1px solid rgba(168,85,247,0.35);color:#c084fc;border-radius:3px">@${escapeHtml(uname)}</span>
+    </div>
+    ${statsHtml}
+    ${eventsHtml}
+    ${collabsHtml}
+    ${commentersHtml}
+    ${candidsHtml}
+    ${commentsHtml}
+    <div style="margin-top:0.7rem;font-size:0.72rem;color:var(--text-muted)">
+      💡 Click any collaborator, commenter handle, or candid to pivot and inspect deeper.
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendChronoTimelineCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "chrono-timeline-card";
+
+  const uname = data.username || "target";
+  const posts = data.posts || [];
+  const locHistory = data.location_history || [];
+  const totalPosts = data.total_posts || posts.length;
+
+  let movementHtml = "";
+  if (locHistory.length > 0) {
+    const locRows = locHistory.map(loc => {
+      const mapBtn = loc.maps_url ? `<a href="${escapeHtml(loc.maps_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-weight:700;margin-left:auto">[ 🗺️ Maps ]</a>` : "";
+      return `
+        <div class="chrono-movement-item">
+          <span style="color:#38bdf8;font-weight:600">🕒 ${escapeHtml(loc.timestamp || 'N/A')}</span>
+          <span style="color:#10b981;font-weight:700">📍 ${escapeHtml(loc.location || 'Unknown')}</span>
+          ${mapBtn}
+        </div>
+      `;
+    }).join("");
+
+    movementHtml = `
+      <div class="chrono-movement-ledger">
+        <div style="font-size:0.72rem;color:var(--cyan);font-weight:700;margin-bottom:0.4rem">🗺️ CHRONOLOGICAL MOVEMENT LEDGER ('WHERE & WHEN'):</div>
+        ${locRows}
+      </div>
+    `;
+  }
+
+  let postsHtml = "";
+  if (posts.length > 0) {
+    postsHtml = posts.map((p, idx) => {
+      const rev = p.reverse_search || {};
+      const locTag = p.location_name
+        ? `<a href="${escapeHtml(p.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="chrono-loc-badge">📍 ${escapeHtml(p.location_name)}</a>`
+        : "";
+      const captionText = p.caption ? `<div class="chrono-caption">"${escapeHtml(p.caption)}"</div>` : "";
+      const imgHtml = p.image_url
+        ? `<img src="${escapeHtml(p.image_url)}" class="chrono-img-thumb" alt="Post photo" loading="lazy" onerror="this.style.display='none'">`
+        : `<div class="chrono-img-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:1.5rem">📷</div>`;
+
+      let postCompanions = "";
+      if (p.tagged_users && p.tagged_users.length > 0) {
+        const cTags = p.tagged_users.map(u => `<a href="https://www.instagram.com/${escapeHtml(u)}/" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill" style="border-color:rgba(0,217,255,0.3);color:#7dd3fc;background:rgba(0,217,255,0.08)">👥 @${escapeHtml(u)}</a>`).join(" ");
+        postCompanions = `<div class="chrono-post-companions">${cTags}</div>`;
+      }
+
+      let postVisionBrief = "";
+      if (p.vision) {
+        const vb = p.vision.scene_brief || p.vision.visual_summary || "";
+        if (vb) {
+          postVisionBrief = `<div class="chrono-post-vision-brief">🤖 <em>AI Scene Brief:</em> ${escapeHtml(vb)}</div>`;
+        }
+      }
+
+      return `
+        <div class="chrono-post-item">
+          <div class="chrono-post-header">
+            <div style="display:flex;align-items:center;gap:0.4rem">
+              <span class="hud-badge" style="background:rgba(0,217,255,0.15);color:var(--cyan);font-size:0.68rem;padding:2px 5px">#${idx + 1}</span>
+              <span class="chrono-time-badge">🕒 ${escapeHtml(p.taken_at_utc || 'Unknown Date')}</span>
+            </div>
+            ${locTag}
+          </div>
+          <div class="chrono-post-body">
+            ${imgHtml}
+            <div class="chrono-post-details">
+              ${captionText}
+              ${postCompanions}
+              ${postVisionBrief}
+              <div class="chrono-eng-row">
+                <span>❤️ ${escapeHtml(String(p.likes || 0))} likes</span>
+                <span>💬 ${escapeHtml(String(p.comments || 0))} comments</span>
+                <a href="${escapeHtml(p.post_url || '#')}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);margin-left:auto;font-weight:600">[ 🔗 Direct Post ]</a>
+              </div>
+              <div class="post-rev-toolbar">
+                <span class="post-rev-lbl">REVERSE SEARCH:</span>
+                <a href="${escapeHtml(rev.google_lens || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-lens" title="Search via Google Lens">🔍 Lens</a>
+                <a href="${escapeHtml(rev.yandex_images || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-yandex" title="Search via Yandex Visual">🇷🇺 Yandex</a>
+                <a href="${escapeHtml(rev.bing_visual || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-bing" title="Search via Bing Visual">🔷 Bing</a>
+                <a href="${escapeHtml(rev.tineye || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-tineye" title="Search via TinEye">🤖 TinEye</a>
+              </div>
+            </div>
+          </div>
+        </div>
+      `;
+    }).join("");
+  } else {
+    postsHtml = `<div style="font-size:0.75rem;color:var(--text-muted);padding:0.5rem">No public posts found or account is private.</div>`;
+  }
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,217,255,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">📍</span>
+        <span style="color:var(--cyan);font-weight:800;font-size:0.88rem;letter-spacing:0.04em">CHRONO-LOCATION & MOVEMENT TIMELINE</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.35);color:var(--cyan);border-radius:3px">@${escapeHtml(uname)} (${totalPosts} posts)</span>
+    </div>
+    <div style="margin-bottom:0.75rem;padding:0.6rem 0.85rem;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);border-radius:6px;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
+      <div>
+        <div style="font-weight:700;color:#38bdf8;font-size:0.82rem;">🗺️ Interactive Geotag & Movement Map Ready</div>
+        <div style="font-size:0.7rem;color:var(--text-muted);">Pins & flight vectors plotted on Leaflet map in the right panel</div>
+      </div>
+      <button onclick="switchIntelTab('map')" style="padding:0.35rem 0.75rem;background:#0ea5e9;color:#fff;border:none;border-radius:4px;font-weight:700;font-size:0.75rem;cursor:pointer;white-space:nowrap;">[ OPEN LIVE MAP ➔ ]</button>
+    </div>
+    ${movementHtml}
+    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-top:0.5rem;margin-bottom:0.3rem">📸 INDIVIDUAL POST IMAGES & 1-CLICK REVERSE SEARCH:</div>
+    <div class="chrono-posts-grid">
+      ${postsHtml}
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendStoryHighlightsCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "highlights-intelligence-card";
+
+  const uname = data.username || "target";
+  const highlights = data.highlights || [];
+  const interests = data.inferred_interests || [];
+  const totalCount = data.total_highlights || highlights.length;
+  const totalStoryItems = data.total_story_items || 0;
+  const companions = data.tagged_companions || [];
+  const storyItems = data.story_items || [];
+
+  let interestsHtml = "";
+  if (interests.length > 0) {
+    const chips = interests.map(i => `<span class="highlight-interest-chip">🏷️ ${escapeHtml(i)}</span>`).join(" ");
+    interestsHtml = `
+      <div style="margin-top:0.75rem">
+        <div style="font-size:0.72rem;color:#fda4af;font-weight:700;margin-bottom:0.35rem">🌟 INFERRED LIFESTYLE & INTERESTS (FROM HIGHLIGHT CLUSTERS):</div>
+        <div class="highlight-interests-row">${chips}</div>
+      </div>
+    `;
+  }
+
+  let companionsHtml = "";
+  if (companions.length > 0) {
+    const cPills = companions.map(c => {
+      const hNames = (c.highlights || []).map(h => `"${h}"`).join(", ");
+      const nameText = c.full_name ? ` (${c.full_name})` : "";
+      return `<a href="${escapeHtml(c.profile_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill">👤 @${escapeHtml(c.username)}${escapeHtml(nameText)} <span style="opacity:0.75">(${c.count}x in ${escapeHtml(hNames)})</span></a>`;
+    }).join(" ");
+    companionsHtml = `
+      <div class="highlight-companions-section">
+        <div style="font-size:0.72rem;color:#f43f5e;font-weight:700;margin-bottom:0.35rem">👥 IDENTIFIED COMPANIONS MET & TAGGED IN STORIES:</div>
+        <div class="highlight-companions-row">${cPills}</div>
+      </div>
+    `;
+  }
+
+  let itemsHtml = "";
+  if (storyItems.length > 0) {
+    const frameCards = storyItems.slice(0, 16).map((it, idx) => {
+      const rev = it.reverse_search || {};
+      const vidBadge = it.is_video ? `<span class="highlight-frame-vid-badge">🎥 Video</span>` : "";
+      const imgTag = it.image_url
+        ? `<img src="${escapeHtml(it.image_url)}" class="highlight-frame-thumb-img" alt="Story frame" loading="lazy" onerror="this.style.display='none'">`
+        : `<span style="font-size:1.5rem">📸</span>`;
+
+      let metCompanions = "";
+      if (it.tagged_companions && it.tagged_companions.length > 0) {
+        const compTags = it.tagged_companions.map(tc => `<a href="${escapeHtml(tc.profile_url || '#')}" target="_blank" rel="noopener noreferrer" style="color:#fb7185;font-weight:700">@${escapeHtml(tc.username)}</a>`).join(", ");
+        metCompanions = `<div style="color:#cbd5e1;font-size:0.7rem">👥 <strong>Met / Tagged:</strong> ${compTags}</div>`;
+      }
+
+      let locTag = "";
+      if (it.location_name) {
+        locTag = `<a href="${escapeHtml(it.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-frame-loc">📍 ${escapeHtml(it.location_name)}</a>`;
+      } else if (it.inferred_setting) {
+        locTag = `<span class="highlight-frame-loc" style="color:#a7f3d0">📍 ${escapeHtml(it.inferred_setting)}</span>`;
+      }
+
+      let aiBrief = "";
+      if (it.vision) {
+        const v = it.vision;
+        const briefText = v.scene_brief || v.visual_summary || "";
+        if (briefText) {
+          aiBrief = `<div class="highlight-frame-brief">🤖 <em>AI Scene Brief:</em> ${escapeHtml(briefText)}</div>`;
+        }
+        if (v.attire_and_style && v.attire_and_style !== "Casual attire") {
+          aiBrief += `<div style="color:#94a3b8;font-size:0.68rem;margin-top:2px">👔 <em>Attire:</em> ${escapeHtml(v.attire_and_style)}</div>`;
+        }
+        if (v.ocr_text && v.ocr_text.length > 0) {
+          aiBrief += `<div style="color:#e2e8f0;font-size:0.68rem;margin-top:2px">🔤 <em>OCR:</em> <code>${escapeHtml(v.ocr_text.slice(0, 4).join(', '))}</code></div>`;
+        }
+      }
+
+      let revBar = "";
+      if (rev.google_lens && rev.google_lens !== "#") {
+        revBar = `
+          <div style="display:flex;gap:4px;margin-top:auto">
+            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.62rem;padding:2px 6px">🔍 Lens</a>
+            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.62rem;padding:2px 6px">🇷🇺 Yandex</a>
+            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.62rem;padding:2px 6px">🔷 Bing</a>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="highlight-frame-card">
+          <div class="highlight-frame-thumb-box">
+            ${imgTag}
+            ${vidBadge}
+          </div>
+          <div class="highlight-frame-content">
+            <div class="highlight-frame-header">
+              <span class="highlight-frame-date">🕒 ${escapeHtml(it.taken_at_utc || 'N/A')} (📁 ${escapeHtml(it.highlight_title || 'Story')})</span>
+              ${locTag}
+            </div>
+            ${metCompanions}
+            ${aiBrief}
+            ${revBar}
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    itemsHtml = `
+      <div class="highlight-frames-container">
+        <div style="font-size:0.72rem;color:#fb7185;font-weight:700;margin-bottom:0.35rem">📸 GRANULAR STORY FRAMES & MULTIMODAL FORENSICS (${totalStoryItems || storyItems.length} frames):</div>
+        <div class="highlight-frames-grid">
+          ${frameCards}
+        </div>
+      </div>
+    `;
+  }
+
+  let trayHtml = "";
+  if (highlights.length > 0) {
+    trayHtml = highlights.map(hl => {
+      const coverImg = hl.cover_url
+        ? `<img src="${escapeHtml(hl.cover_url)}" class="highlight-cover-img" alt="${escapeHtml(hl.title || '')}" loading="lazy" onerror="this.style.display='none'">`
+        : `<span class="highlight-fallback-icon">✨</span>`;
+      const title = hl.title || "Story";
+      const count = hl.media_count || (hl.items ? hl.items.length : 1);
+      const cat = (hl.categories && hl.categories[0]) || hl.category || "Lifestyle";
+      const rev = hl.reverse_search || {};
+
+      let revHtml = "";
+      if (rev.google_lens && rev.google_lens !== "#") {
+        revHtml = `
+          <div class="highlight-rev-bar" onclick="event.stopPropagation()">
+            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" title="Google Lens Reverse Search">🔍 Lens</a>
+            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" title="Yandex Visual Search">🇷🇺 Ydx</a>
+            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" title="Bing Visual Search">🔷 Bing</a>
+            <a href="${escapeHtml(rev.tineye)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn tineye" title="TinEye Reverse Search">🤖 Tin</a>
+          </div>
+        `;
+      }
+
+      return `
+        <div class="highlight-circle-item" onclick="if(Dom.textarea){Dom.textarea.value='Investigate target highlight &quot;${escapeHtml(title)}&quot; and related activities';Dom.textarea.focus();}" title="Click to investigate: ${escapeHtml(title)}">
+          <div class="highlight-ring">
+            <div class="highlight-inner">
+              ${coverImg}
+            </div>
+          </div>
+          <div class="highlight-title">${escapeHtml(title)}</div>
+          <div class="highlight-badge-count">${count} stories</div>
+          <div class="highlight-category-tag">${escapeHtml(cat)}</div>
+          ${revHtml}
+        </div>
+      `;
+    }).join("");
+  } else {
+    trayHtml = `<div style="font-size:0.75rem;color:var(--text-muted);padding:0.5rem">No public story highlights available for this profile.</div>`;
+  }
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(244,63,94,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.15rem">🌟</span>
+        <span style="color:#fb7185;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">STORY HIGHLIGHTS & GRANULAR FORENSICS</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(244,63,94,0.12);border:1px solid rgba(244,63,94,0.35);color:#fb7185;border-radius:3px">@${escapeHtml(uname)} (${totalCount} highlights, ${totalStoryItems} frames)</span>
+    </div>
+    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-bottom:0.2rem">📸 STORY HIGHLIGHT COLLECTIONS & 1-CLICK REVERSE SEARCH:</div>
+    <div class="highlights-tray">
+      ${trayHtml}
+    </div>
+    ${companionsHtml}
+    ${itemsHtml}
+    ${interestsHtml}
+    <div style="margin-top:0.7rem;font-size:0.72rem;color:var(--text-muted)">
+      💡 Click any story highlight to investigate, or use the 1-click reverse search buttons below each cover & frame to trace origins.
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
 }
 
 // ────────────────────────────────────────────────────────────────
 // Utility helpers
 // ────────────────────────────────────────────────────────────────
-async function postJson(url, body) {
+async function postJson(url, body, opts = {}) {
+  const signal = opts.noAbort ? undefined : (opts.signal || (State.abortController ? State.abortController.signal : undefined));
   return fetch(url, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(body),
+    signal,
   });
 }
 
 function removeElement(id) {
   const el = document.getElementById(id);
-  if (el) el.remove();
+  if (!el) return;
+  if (typeof el._cleanupThinking === "function") {
+    el._cleanupThinking();
+  }
+  const thinkingCard = el.querySelector(".og-thinking-card");
+  if (thinkingCard && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const startHeight = el.offsetHeight;
+    el.style.height = `${startHeight}px`;
+    el.style.overflow = "hidden";
+    el.style.transition = "height 160ms var(--ease-out), opacity 140ms var(--ease-out), margin 160ms var(--ease-out)";
+    thinkingCard.classList.add("thinking-exit");
+    requestAnimationFrame(() => {
+      el.style.height = "0px";
+      el.style.marginTop = "0px";
+      el.style.marginBottom = "0px";
+      el.style.opacity = "0";
+    });
+    setTimeout(() => {
+      if (el.parentNode) el.remove();
+    }, 170);
+  } else {
+    el.remove();
+  }
 }
 
 function scrollBottom() {
@@ -1702,31 +2940,117 @@ function escapeHtml(str) {
     .replace(/"/g, "&quot;");
 }
 
+function openImageLightbox(imageUrl, title, subtitle, postUrl, reverseSearch) {
+  if (!imageUrl) return;
+  const existing = document.getElementById("osint-lightbox-modal-root");
+  if (existing) existing.remove();
+
+  const rev = reverseSearch || {};
+  let revLinks = "";
+  if (postUrl && postUrl !== "#") {
+    revLinks += `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn" style="background:#2563eb;color:#fff;padding:6px 12px;font-size:0.75rem;border-radius:4px;text-decoration:none">🔗 Open on Instagram</a>`;
+  }
+  if (rev.google_lens && rev.google_lens !== "#") {
+    revLinks += `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="padding:6px 12px;font-size:0.75rem">🔍 Google Lens</a>`;
+  }
+  if (rev.yandex_images && rev.yandex_images !== "#") {
+    revLinks += `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="padding:6px 12px;font-size:0.75rem">🇷🇺 Yandex</a>`;
+  }
+  if (rev.bing_visual && rev.bing_visual !== "#") {
+    revLinks += `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="padding:6px 12px;font-size:0.75rem">🔷 Bing</a>`;
+  }
+
+  const root = document.createElement("div");
+  root.id = "osint-lightbox-modal-root";
+  root.className = "osint-lightbox-overlay";
+  root.innerHTML = `
+    <div class="osint-lightbox-modal">
+      <div class="osint-lightbox-header">
+        <div>
+          <div class="osint-lightbox-title">${escapeHtml(title || 'Media Inspection')}</div>
+          <div class="osint-lightbox-subtitle">${escapeHtml(subtitle || '')}</div>
+        </div>
+        <button type="button" class="osint-lightbox-close" onclick="closeImageLightbox()">&times;</button>
+      </div>
+      <div class="osint-lightbox-body">
+        <img src="${escapeHtml(imageUrl)}" class="osint-lightbox-img" alt="Enlarged Post Photo" referrerpolicy="no-referrer">
+      </div>
+      <div class="osint-lightbox-footer">
+        ${revLinks}
+      </div>
+    </div>
+  `;
+
+  root.addEventListener("click", (e) => {
+    if (e.target === root) closeImageLightbox();
+  });
+
+  const onKey = (e) => {
+    if (e.key === "Escape") {
+      closeImageLightbox();
+      window.removeEventListener("keydown", onKey);
+    }
+  };
+  window.addEventListener("keydown", onKey);
+
+  document.body.appendChild(root);
+}
+
+function closeImageLightbox() {
+  const el = document.getElementById("osint-lightbox-modal-root");
+  if (el) el.remove();
+}
+
 function renderMarkdown(text) {
   if (!text) return "";
+  let html = "";
   if (typeof marked !== "undefined" && typeof marked.parse === "function") {
     try {
-      return marked.parse(text, { breaks: true, gfm: true });
+      html = marked.parse(text, { breaks: true, gfm: true });
     } catch (e) {
       console.warn("marked.parse error, falling back:", e);
     }
   }
-  let s = escapeHtml(text);
-  s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
-  s = s.replace(/\*(.+?)\*/g, "<em>$1</em>");
-  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
-  s = s.replace(/\n/g, "<br>");
-  return s;
+  if (!html) {
+    let s = escapeHtml(text);
+    // Convert linked image [![Alt](img)](link)
+    s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$3" target="_blank" rel="noopener noreferrer"><img src="$2" alt="$1" class="message-bubble-img" loading="lazy" referrerpolicy="no-referrer" onclick="openImageLightbox(\'$2\', \'$1\', \'\', \'$3\', {})" title="Click to enlarge"></a>');
+    // Convert plain image ![Alt](img)
+    s = s.replace(/!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)/g, '<img src="$2" alt="$1" class="message-bubble-img" loading="lazy" referrerpolicy="no-referrer" onclick="openImageLightbox(\'$2\', \'$1\', \'\', \'\', {})" title="Click to enlarge">');
+    // Convert links [Text](url)
+    s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    s = s.replace(/\*\*(.+?)\*\*/g, "<strong>$1</strong>");
+    s = s.replace(/\*(.+?)\*/g, "<em>$1</em>");
+    s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+    s = s.replace(/\n/g, "<br>");
+    html = s;
+  } else {
+    // Post-process marked output to ensure referrerpolicy and lightbox click handlers on imgs
+    html = html.replace(/<img\s+([^>]*?)src="([^"]+)"([^>]*?)>/gi, (match, p1, src, p2) => {
+      return `<img ${p1}src="${src}"${p2} class="message-bubble-img" loading="lazy" referrerpolicy="no-referrer" onclick="openImageLightbox('${src}', 'Image Preview', '', '', {})" title="Click to enlarge">`;
+    });
+  }
+  return html;
 }
 
 function statusIcon(status) {
-  const icons = { complete: "[OK]", running: "[...]", warning: "[!]", blocked: "[X]", idle: "[-]" };
-  return icons[status] || "[-]";
+  const icons = {
+    complete: "✓",
+    done: "✓",
+    success: "✓",
+    running: '<span class="activity-spinner"></span>',
+    warning: "⚠",
+    blocked: "✕",
+    idle: "•"
+  };
+  return icons[status] || "•";
 }
 
 function badgeStyle(status) {
   const styles = {
     complete: "background:var(--emerald-dim);color:var(--emerald)",
+    done:     "background:var(--emerald-dim);color:var(--emerald)",
+    success:  "background:var(--emerald-dim);color:var(--emerald)",
     running:  "background:var(--cyan-dim);color:var(--cyan)",
     warning:  "background:var(--amber-dim);color:var(--amber)",
     blocked:  "background:var(--red-dim);color:var(--red)",
@@ -1734,3 +3058,1218 @@ function badgeStyle(status) {
   };
   return styles[status] || styles.idle;
 }
+
+// ── Instagram Session Modal Controller ──────────────────────────────────────────
+
+function openInstagramSessionModal() {
+  let modal = document.getElementById("ig-session-modal");
+  if (!modal) {
+    modal = document.createElement("div");
+    modal.id = "ig-session-modal";
+    modal.className = "session-modal-backdrop";
+    modal.innerHTML = `
+      <div class="session-modal-card">
+        <div class="session-modal-header">
+          <div style="display:flex;align-items:center;gap:0.5rem">
+            <span style="font-size:1.2rem">🔑</span>
+            <span style="font-weight:700;font-size:0.95rem;color:var(--text-primary)">Connect Instagram Session</span>
+          </div>
+          <button type="button" class="session-modal-close" onclick="closeInstagramSessionModal()">✕</button>
+        </div>
+        <div class="session-modal-body">
+          <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.75rem;line-height:1.4">
+            Instagram blocks following lists on unauthenticated requests. Paste your browser <code>sessionid</code> cookie below to unlock 100% full following crawling and deep interest profiling:
+          </p>
+          <div style="background:var(--bg-secondary, rgba(0,0,0,0.2));border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.8rem;font-size:0.75rem;color:var(--text-muted);margin-bottom:0.85rem;line-height:1.4">
+            <b>3 Easy Steps (Takes 10s):</b><br>
+            1. Chrome/Safari mein <code>instagram.com</code> open karein (login status me).<br>
+            2. <code>F12</code> dabayein → <b>Application</b> tab → <b>Cookies</b> → <code>instagram.com</code>.<br>
+            3. <code>sessionid</code> ki value copy karke neeche paste karein.
+          </div>
+          <input type="text" id="ig-session-input" placeholder="Paste sessionid cookie e.g. 123456789%3AabcXYZ..." style="width:100%;box-sizing:border-box;padding:0.6rem 0.75rem;font-size:0.82rem;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none;margin-bottom:0.85rem">
+          <div id="ig-session-status" style="font-size:0.78rem;margin-bottom:0.75rem;display:none"></div>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem">
+            <a href="https://www.instagram.com/auth_platform/?apc=Adp2iiXDIRmuZkHDQzwtDgASoqbwjpZp0BOLL0OxHWpYUTMThI45er0bKViVbmebTYNjhkUqdSPG-QCJ8Yxq0n5lanHQFYRIZQ0tVfUMw-OMTxUuNVG-YKQeogtGLY0cpuFFRdOWAuv1cxmUxaDtDSsHgX2NGWaNtnd-hB7jIaODlLbrrBQtMm7ekEHsoRcPHJevjDozHZbYpasdyr8mjgx7FTxNUPCr0kUth5qhx3ZXCMHi99UZPfJ1c2uzpeo77ublazftgSPMh3LA88WHevRqqmXnio4WXa-tiQN89PPnNZH8Tnwjbr0pI35DL9XouNT8F1XM9UCbPnaczTYvwRpgPhqAaq44y3LDYV854GYnAEBOQirn94nNLyBq07xQaM5WOU3WpnWuGhCWndbHnjHDrBI0sxCzAMe3C-VPpeWM3NU69ablPyfJCJaPBpyme44mVLGBWA4B7sELXqSUCRHXytEEsVs-r5NPYcvd7pn3VswCKs2rCFYOUbzz4aRPZPOEHf1WZlvzEhIv3ML6BQjSDbfnmMrdue3vPGj763B5JNzuiQXX3oj1QuWZcS51DCSaN9CtgPacU5CRfGSjM5gXxg3NNHcRJE9Wmt7CPQ" target="_blank" style="font-size:0.74rem;color:var(--cyan);text-decoration:none">🔓 Burner Checkpoint Link</a>
+            <div style="display:flex;gap:0.5rem">
+              <button type="button" class="btn-cancel" onclick="closeInstagramSessionModal()" style="padding:0.45rem 0.85rem;font-size:0.78rem;border:1px solid var(--border);border-radius:5px;background:transparent;color:var(--text-secondary);cursor:pointer">Cancel</button>
+              <button type="button" class="btn-save-session" onclick="submitInstagramSession()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:var(--cyan, #00d9ff);color:#0f172a;cursor:pointer">Save & Connect</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+    document.body.appendChild(modal);
+  }
+  modal.style.display = "flex";
+  const inp = document.getElementById("ig-session-input");
+  if (inp) { inp.focus(); }
+}
+
+function closeInstagramSessionModal() {
+  const modal = document.getElementById("ig-session-modal");
+  if (modal) modal.style.display = "none";
+}
+
+async function submitInstagramSession() {
+  const inp = document.getElementById("ig-session-input");
+  const statusEl = document.getElementById("ig-session-status");
+  if (!inp || !inp.value.trim()) return;
+
+  const val = inp.value.trim();
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.style.color = "var(--cyan)";
+    statusEl.textContent = "⏳ Saving and verifying session with Instagram...";
+  }
+
+  try {
+    const res = await fetch("/api/chat/set-instagram-session", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        session_id: val,
+        conversation_id: State.conversationId || null,
+      })
+    });
+    const data = await res.json();
+    if (res.ok) {
+      if (statusEl) {
+        statusEl.style.color = "var(--emerald, #10b981)";
+        statusEl.textContent = "✅ Connected! Authenticated with Instagram.";
+      }
+      setTimeout(() => {
+        closeInstagramSessionModal();
+        if (data.message) {
+          appendMessage("ai", data.message);
+        }
+        if (data.social_graph) {
+          appendSocialGraphCard(data.social_graph);
+        }
+        if (data.interest_profile) {
+          appendInterestCard(data.interest_profile);
+        }
+      }, 700);
+    } else {
+      if (statusEl) {
+        statusEl.style.color = "var(--red, #ef4444)";
+        statusEl.textContent = "❌ " + (data.detail || "Failed to save session");
+      }
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.color = "var(--red, #ef4444)";
+      statusEl.textContent = "❌ Network error: " + err.message;
+    }
+  }
+}
+
+window.openInstagramSessionModal = openInstagramSessionModal;
+window.closeInstagramSessionModal = closeInstagramSessionModal;
+window.submitInstagramSession = submitInstagramSession;
+
+// ────────────────────────────────────────────────────────────────
+// Chat History Sidebar (ChatGPT / Antigravity Style)
+// ────────────────────────────────────────────────────────────────
+
+function initSidebar() {
+  const isCollapsed = localStorage.getItem("og_sidebar_collapsed") === "true";
+  if (isCollapsed && Dom.chatSidebar) {
+    Dom.chatSidebar.classList.add("collapsed");
+  }
+}
+
+function toggleSidebar(forceState) {
+  if (!Dom.chatSidebar) return;
+  if (typeof forceState === "boolean") {
+    Dom.chatSidebar.classList.toggle("collapsed", !forceState);
+  } else {
+    Dom.chatSidebar.classList.toggle("collapsed");
+  }
+  const isCollapsed = Dom.chatSidebar.classList.contains("collapsed");
+  localStorage.setItem("og_sidebar_collapsed", isCollapsed ? "true" : "false");
+}
+
+function startNewInvestigation() {
+  window.location.href = "/chat";
+}
+
+async function loadConversationsList(filterQuery = "") {
+  if (!Dom.sidebarChatList) return;
+  try {
+    const res = await fetch("/api/chat/conversations");
+    if (!res.ok) return;
+    const items = await res.json();
+    State.rawConversations = items;
+
+    renderSidebarItems(items, filterQuery);
+
+    if (Dom.sidebarTotalCases) {
+      Dom.sidebarTotalCases.textContent = `${items.length} Investigation${items.length === 1 ? '' : 's'}`;
+    }
+  } catch (err) {
+    console.warn("Failed to load conversations:", err);
+  }
+}
+
+function handleSidebarSearch(query) {
+  renderSidebarItems(State.rawConversations || [], query);
+}
+
+function renderSidebarItems(items, query = "") {
+  if (!Dom.sidebarChatList) return;
+  Dom.sidebarChatList.innerHTML = "";
+
+  const q = query.trim().toLowerCase();
+  const filtered = q
+    ? items.filter(c => (c.title || "").toLowerCase().includes(q) || (c.initial_message || "").toLowerCase().includes(q))
+    : items;
+
+  if (filtered.length === 0) {
+    Dom.sidebarChatList.innerHTML = `<div class="sidebar-empty-state">${q ? "No matches found." : "No past investigations."}</div>`;
+    return;
+  }
+
+  // Group by date: Today, Yesterday, Earlier
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const yesterday = new Date(today);
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  const groups = { today: [], yesterday: [], earlier: [] };
+
+  filtered.forEach(item => {
+    const d = new Date(item.updated_at || item.created_at || Date.now());
+    if (d >= today) {
+      groups.today.push(item);
+    } else if (d >= yesterday) {
+      groups.yesterday.push(item);
+    } else {
+      groups.earlier.push(item);
+    }
+  });
+
+  const renderGroup = (label, list) => {
+    if (list.length === 0) return;
+    const gLabel = document.createElement("div");
+    gLabel.className = "sidebar-group-label";
+    gLabel.textContent = label;
+    Dom.sidebarChatList.appendChild(gLabel);
+
+    list.forEach(c => {
+      const itemEl = document.createElement("div");
+      itemEl.className = "sidebar-chat-item" + (c.conversation_id === State.conversationId ? " active" : "");
+      itemEl.id = `sidebar-item-${c.conversation_id}`;
+      itemEl.onclick = () => selectConversation(c.conversation_id);
+
+      const d = new Date(c.updated_at || c.created_at || Date.now());
+      const timeStr = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      itemEl.innerHTML = `
+        <div class="sidebar-item-header">
+          <span class="sidebar-item-title" title="${escapeHtml(c.title)}">${escapeHtml(c.title)}</span>
+          <span class="sidebar-item-date">${timeStr}</span>
+        </div>
+        <div class="sidebar-item-snippet">${escapeHtml(c.initial_message || "Investigation session")}</div>
+        <div class="sidebar-item-actions">
+          <button class="sidebar-btn-del" title="Delete conversation" onclick="deleteConversation('${c.conversation_id}', event)">✕</button>
+        </div>
+      `;
+      Dom.sidebarChatList.appendChild(itemEl);
+    });
+  };
+
+  renderGroup("Today", groups.today);
+  renderGroup("Yesterday", groups.yesterday);
+  renderGroup("Earlier", groups.earlier);
+}
+
+async function selectConversation(convId) {
+  if (!convId) return;
+  State.conversationId = convId;
+
+  // Update active class in sidebar
+  document.querySelectorAll(".sidebar-chat-item").forEach(el => el.classList.remove("active"));
+  const activeEl = document.getElementById(`sidebar-item-${convId}`);
+  if (activeEl) activeEl.classList.add("active");
+
+  try {
+    window.history.replaceState(null, "", `/chat?c=${convId}`);
+  } catch (_) {}
+
+  // Clear existing messages
+  if (Dom.stream) {
+    Dom.stream.innerHTML = "";
+    if (Dom.welcomeState) Dom.welcomeState.style.display = "none";
+  }
+  State.renderedCardKeys.clear();
+  setStatus("loading", "LOADING CASE");
+
+  try {
+    // 1. Fetch historical messages
+    const histRes = await fetch(`/api/chat/conversations/${convId}/history`);
+    if (histRes.ok) {
+      const histData = await histRes.json();
+      const messages = histData.messages || [];
+      messages.forEach(m => {
+        appendMessage(m.role || "user", m.content || "");
+      });
+    }
+
+    // 2. Fetch live state to rehydrate cards, map, activity, and graph
+    const statusRes = await fetch(`/api/chat/conversations/${convId}/status`);
+    if (statusRes.ok) {
+      const stateData = await statusRes.json();
+      await handleServerResponse(stateData);
+    }
+    setStatus("ready", "READY");
+  } catch (err) {
+    console.error("Failed to restore conversation:", err);
+    setStatus("error", "RESTORE FAILED");
+  }
+}
+
+async function deleteConversation(convId, event) {
+  if (event) event.stopPropagation();
+  if (!confirm("Delete this investigation record?")) return;
+
+  try {
+    const res = await fetch(`/api/chat/conversations/${convId}`, { method: "DELETE" });
+    if (res.ok) {
+      if (State.conversationId === convId) {
+        startNewInvestigation();
+      } else {
+        loadConversationsList();
+      }
+    }
+  } catch (err) {
+    alert("Failed to delete conversation: " + err.message);
+  }
+}
+
+function clearAllDeletedConversations() {
+  loadConversationsList();
+}
+
+// ────────────────────────────────────────────────────────────────
+// Intel Hub Tab Switching
+// ────────────────────────────────────────────────────────────────
+
+function switchIntelTab(tabName) {
+  State.activeIntelTab = tabName;
+
+  // Toggle active button & slide indicator pill
+  let activeBtn = null;
+  document.querySelectorAll(".intel-tab-btn").forEach(btn => {
+    const isMatch = btn.id === `tab-btn-${tabName}`;
+    btn.classList.toggle("active", isMatch);
+    if (isMatch) activeBtn = btn;
+  });
+
+  if (activeBtn) {
+    const indicator = document.getElementById("intel-tab-indicator");
+    if (indicator) {
+      indicator.style.width = `${activeBtn.offsetWidth}px`;
+      indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+    }
+    try {
+      activeBtn.scrollIntoView({ behavior: "smooth", block: "nearest", inline: "center" });
+    } catch (_) {}
+  }
+
+  // Toggle active panel with smooth fade entrance
+  document.querySelectorAll(".intel-tab-panel").forEach(panel => {
+    const isActive = panel.id === `intel-panel-${tabName}`;
+    panel.style.display = isActive ? "flex" : "none";
+    panel.classList.toggle("active", isActive);
+  });
+
+  // If map tab selected, resize Leaflet map container
+  if (tabName === "map" && State.mapInstance) {
+    setTimeout(() => {
+      State.mapInstance.invalidateSize();
+    }, 120);
+  }
+}
+
+// ────────────────────────────────────────────────────────────────
+// Interactive Location Map (Leaflet.js)
+// ────────────────────────────────────────────────────────────────
+
+function renderLocationMap(markers, routes) {
+  if (!window.L || !markers || markers.length === 0) return;
+  const container = document.getElementById("intel-map-container");
+  if (!container) return;
+
+  // Initialize map if not existing
+  if (!State.mapInstance) {
+    State.mapInstance = L.map("intel-map-container", {
+      zoomControl: true,
+      attributionControl: false,
+    }).setView([20.5937, 78.9629], 4); // Default India view
+
+    // High-performance dark tiles (100% free, zero API key required, no watermark)
+    L.tileLayer("https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}", {
+      maxZoom: 16,
+      attribution: "Tiles &copy; Esri &mdash; Esri, DeLorme, NAVTEQ",
+    }).addTo(State.mapInstance);
+
+    State.mapMarkersGroup = L.featureGroup().addTo(State.mapInstance);
+    State.mapRoutesGroup = L.featureGroup().addTo(State.mapInstance);
+  }
+
+  // Clear existing markers and routes
+  State.mapMarkersGroup.clearLayers();
+  if (State.mapRoutesGroup) State.mapRoutesGroup.clearLayers();
+
+  const countBadge = document.getElementById("intel-map-count");
+  if (countBadge) countBadge.textContent = `${markers.length} PIN${markers.length === 1 ? '' : 'S'}`;
+
+  markers.forEach(m => {
+    if (typeof m.lat !== "number" || typeof m.lng !== "number") return;
+
+    const customIcon = L.divIcon({
+      className: "custom-osint-pin",
+      iconSize: [16, 16],
+      iconAnchor: [8, 8],
+    });
+
+    const marker = L.marker([m.lat, m.lng], { icon: customIcon });
+
+    const imgThumb = m.image_url ? `<img src="${m.image_url}" style="width:100%;max-height:130px;object-fit:cover;border-radius:6px;margin-bottom:0.4rem;display:block;" referrerpolicy="no-referrer" />` : "";
+    const popupHtml = `
+      <div style="font-family:sans-serif;min-width:180px;max-width:240px;">
+        ${imgThumb}
+        <div style="font-weight:700;color:#38bdf8;font-size:0.85rem;">📍 ${escapeHtml(m.location_name)}</div>
+        <div style="font-size:0.68rem;color:#94a3b8;font-family:monospace;margin-top:0.15rem;">🕒 ${escapeHtml(m.timestamp || '')}</div>
+        ${m.setting ? `<div style="font-size:0.73rem;color:#e2e8f0;margin-top:0.3rem;">${escapeHtml(m.setting)}</div>` : ''}
+        ${m.post_url ? `<a href="${m.post_url}" target="_blank" rel="noopener noreferrer" style="color:#06b6d4;font-size:0.75rem;font-weight:600;display:inline-block;margin-top:0.4rem;">🔗 View Instagram Post</a>` : ''}
+      </div>
+    `;
+
+    marker.bindPopup(popupHtml);
+    State.mapMarkersGroup.addLayer(marker);
+  });
+
+  // Render Travel & Flight Routes
+  const routesSummaryEl = document.getElementById("intel-flight-routes-summary");
+  if (routes && routes.length > 0 && State.mapRoutesGroup) {
+    let summaryTexts = [];
+    routes.forEach(r => {
+      if (r.origin_coords && r.destination_coords) {
+        const poly = L.polyline([r.origin_coords, r.destination_coords], {
+          color: "#38bdf8",
+          weight: 2.5,
+          opacity: 0.85,
+          dashArray: "6, 8",
+        });
+        const tooltipContent = `✈️ <b>${escapeHtml(r.inferred_mode || 'Transit')}</b>: ${escapeHtml(r.origin_name)} ➔ ${escapeHtml(r.destination_name)} (~${r.distance_km} km | ${r.time_delta_hours}h gap)`;
+        poly.bindTooltip(tooltipContent, { sticky: true });
+        State.mapRoutesGroup.addLayer(poly);
+        summaryTexts.push(`✈️ ${escapeHtml(r.origin_name)} ➔ ${escapeHtml(r.destination_name)} (${r.inferred_mode})`);
+      }
+    });
+    if (routesSummaryEl) {
+      routesSummaryEl.innerHTML = summaryTexts.join("<br/>");
+    }
+  } else if (routesSummaryEl) {
+    routesSummaryEl.textContent = "";
+  }
+
+  // Fit bounds to include all markers
+  try {
+    const bounds = State.mapMarkersGroup.getBounds();
+    if (bounds.isValid()) {
+      State.mapInstance.fitBounds(bounds.pad(0.3));
+    }
+  } catch (_) {}
+}
+
+// ────────────────────────────────────────────────────────────────
+// Activity Cadence & Sleep Inference Analytics (Chart.js)
+// ────────────────────────────────────────────────────────────────
+
+function renderActivityAnalytics(actData) {
+  if (!window.Chart || !actData) return;
+
+  // Update summary metrics
+  const pEl = document.getElementById("act-metric-peak");
+  const dEl = document.getElementById("act-metric-dormant");
+  const dayEl = document.getElementById("act-metric-day");
+  const tzEl = document.getElementById("act-metric-tz");
+
+  if (pEl && actData.inferred_peak_window) pEl.textContent = actData.inferred_peak_window;
+  if (dEl && actData.inferred_dormant_window) dEl.textContent = actData.inferred_dormant_window;
+  if (dayEl && actData.most_active_day) dayEl.textContent = actData.most_active_day;
+  if (tzEl && actData.inferred_timezone) tzEl.textContent = actData.inferred_timezone;
+
+  const canvas = document.getElementById("activity-chart-canvas");
+  if (!canvas) return;
+
+  if (State.activityChartInstance) {
+    State.activityChartInstance.destroy();
+  }
+
+  const hoursLabels = Array.from({ length: 24 }, (_, i) => `${i}h`);
+  const hoursData = actData.hours_distribution || Array(24).fill(0);
+
+  const ctx = canvas.getContext("2d");
+  State.activityChartInstance = new Chart(ctx, {
+    type: "bar",
+    data: {
+      labels: hoursLabels,
+      datasets: [{
+        label: "Posts Density",
+        data: hoursData,
+        backgroundColor: "rgba(6, 182, 212, 0.45)",
+        borderColor: "#06b6d4",
+        borderWidth: 1.5,
+        borderRadius: 4,
+        hoverBackgroundColor: "#38bdf8",
+      }],
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: (items) => `Hour: ${items[0].label} UTC`,
+            label: (item) => `Posts detected: ${item.raw}`,
+          },
+        },
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: "#64748b", font: { size: 9, family: "monospace" } },
+        },
+        y: {
+          beginAtZero: true,
+          grid: { color: "rgba(255, 255, 255, 0.05)" },
+          ticks: { stepSize: 1, color: "#64748b", font: { size: 9, family: "monospace" } },
+        },
+      },
+    },
+  });
+}
+
+// ────────────────────────────────────────────────────────────────
+// Interactive Social Network Graph (D3.js Force Simulation)
+// ────────────────────────────────────────────────────────────────
+
+function renderNetworkGraph(graphData) {
+  if (!window.d3 || !graphData || !graphData.nodes || graphData.nodes.length === 0) return;
+  const svg = d3.select("#network-graph-svg");
+  if (svg.empty()) return;
+
+  svg.selectAll("*").remove();
+
+  const container = document.getElementById("intel-network-container");
+  const width = container ? container.clientWidth : 360;
+  const height = container ? container.clientHeight : 380;
+
+  const colorMap = {
+    target: "#f59e0b",         // Gold/Amber
+    collaborator: "#06b6d4",   // Cyan
+    co_tagged: "#10b981",      // Emerald
+    peer_commented: "#ec4899", // Pink
+    commenter: "#8b5cf6",      // Purple
+    companion: "#38bdf8",      // Sky Blue
+  };
+
+  const simulation = d3.forceSimulation(graphData.nodes)
+    .force("link", d3.forceLink(graphData.links).id(d => d.id).distance(80))
+    .force("charge", d3.forceManyBody().strength(-200))
+    .force("center", d3.forceCenter(width / 2, height / 2))
+    .force("collision", d3.forceCollide().radius(26));
+
+  const g = svg.append("g");
+
+  // Zoom & Pan
+  svg.call(d3.zoom().scaleExtent([0.4, 3]).on("zoom", (event) => {
+    g.attr("transform", event.transform);
+  }));
+
+  // Links
+  const link = g.append("g")
+    .attr("class", "links")
+    .selectAll("line")
+    .data(graphData.links)
+    .enter().append("line")
+    .attr("class", "network-link")
+    .attr("stroke-width", d => Math.sqrt(d.weight || 1) * 1.5);
+
+  // Nodes
+  const node = g.append("g")
+    .attr("class", "nodes")
+    .selectAll("g")
+    .data(graphData.nodes)
+    .enter().append("g")
+    .call(d3.drag()
+      .on("start", (event, d) => {
+        if (!event.active) simulation.alphaTarget(0.3).restart();
+        d.fx = d.x;
+        d.fy = d.y;
+      })
+      .on("drag", (event, d) => {
+        d.fx = event.x;
+        d.fy = event.y;
+      })
+      .on("end", (event, d) => {
+        if (!event.active) simulation.alphaTarget(0);
+        d.fx = null;
+        d.fy = null;
+      }));
+
+  node.append("circle")
+    .attr("r", d => d.group === "target" ? 18 : 12)
+    .attr("fill", d => colorMap[d.group] || "#64748b")
+    .attr("class", "network-node");
+
+  node.append("text")
+    .text(d => d.label)
+    .attr("x", 14)
+    .attr("y", 4)
+    .attr("class", "network-label");
+
+  // Tooltip
+  const tooltip = document.getElementById("network-node-tooltip");
+  node.on("mouseover", (event, d) => {
+    if (!tooltip) return;
+    tooltip.style.display = "block";
+    tooltip.innerHTML = `<strong>${escapeHtml(d.label)}</strong><br/><span style="color:#94a3b8">${escapeHtml(d.role || '')}</span>`;
+  }).on("mousemove", (event) => {
+    if (!tooltip) return;
+    const rect = container.getBoundingClientRect();
+    tooltip.style.left = (event.clientX - rect.left + 12) + "px";
+    tooltip.style.top = (event.clientY - rect.top + 12) + "px";
+  }).on("mouseout", () => {
+    if (tooltip) tooltip.style.display = "none";
+  });
+
+  simulation.on("tick", () => {
+    link
+      .attr("x1", d => d.source.x)
+      .attr("y1", d => d.source.y)
+      .attr("x2", d => d.target.x)
+      .attr("y2", d => d.target.y);
+
+    node
+      .attr("transform", d => `translate(${d.x},${d.y})`);
+  });
+}
+
+// ────────────────────────────────────────────────────────────────
+// Publication-Grade Dossier Export & Print Preview
+// ────────────────────────────────────────────────────────────────
+
+async function exportDossier(format = "html") {
+  if (!State.conversationId) {
+    alert("Please initiate an investigation before exporting.");
+    return;
+  }
+  try {
+    const res = await postJson(`/api/chat/conversations/${State.conversationId}/export`, { format: format });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const content = data.content;
+
+    if (format === "html") {
+      const blob = new Blob([content], { type: "text/html;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `OSINT_Dossier_Case_${State.conversationId.slice(0, 8)}.html`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } else if (format === "json") {
+      const blob = new Blob([content], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `OSINT_Telemetry_Case_${State.conversationId.slice(0, 8)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    } else {
+      // Markdown download
+      const blob = new Blob([content], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `OSINT_Dossier_Case_${State.conversationId.slice(0, 8)}.md`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+  } catch (err) {
+    alert("Failed to export dossier: " + err.message);
+  }
+}
+
+async function openPrintPreview() {
+  if (!State.conversationId) {
+    alert("Please initiate an investigation before printing.");
+    return;
+  }
+  try {
+    const res = await postJson(`/api/chat/conversations/${State.conversationId}/export`, { format: "html" });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+    const w = window.open("", "_blank");
+    if (w) {
+      w.document.open();
+      w.document.write(data.content);
+      w.document.close();
+    }
+  } catch (err) {
+    alert("Failed to open print preview: " + err.message);
+  }
+}
+
+function renderNarrativeStory(narrativeData) {
+  if (!narrativeData) return;
+  const summaryEl = document.getElementById("intel-story-summary");
+  const listEl = document.getElementById("story-chapters-list");
+  if (!listEl) return;
+
+  if (summaryEl && narrativeData.summary) {
+    summaryEl.textContent = narrativeData.summary;
+  }
+
+  const chapters = narrativeData.chapters || [];
+  if (chapters.length === 0) return;
+
+  listEl.innerHTML = "";
+  chapters.forEach(ch => {
+    const card = document.createElement("div");
+    card.className = "story-chapter-card";
+
+    const thumbImg = ch.image_url ? `<img src="${ch.image_url}" style="width:100%;max-height:140px;object-fit:cover;border-radius:4px;margin-bottom:0.4rem;display:block;" referrerpolicy="no-referrer" />` : "";
+    const postLink = ch.post_url ? `<a href="${ch.post_url}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-size:0.72rem;font-weight:600;">🔗 Inspect Post</a>` : "";
+
+    card.innerHTML = `
+      <div class="story-ch-top">
+        <span class="story-ch-badge">CHAPTER ${escapeHtml(String(ch.chapter || '•'))}</span>
+        <span class="story-ch-meta">🕒 ${escapeHtml(ch.timestamp || '')}</span>
+      </div>
+      <div class="story-ch-title">${escapeHtml(ch.title || '')}</div>
+      ${thumbImg}
+      <div class="story-ch-content">${escapeHtml(ch.content || '')}</div>
+      <div class="story-ch-footer">
+        <span style="color:#94a3b8;font-family:var(--font-mono);font-size:0.7rem;">📍 ${escapeHtml(ch.location || '')}</span>
+        ${postLink}
+      </div>
+    `;
+    listEl.appendChild(card);
+  });
+}
+
+function renderPlatformPivot(pivotData) {
+  if (!pivotData) return;
+  const grid = document.getElementById("intel-pivot-grid");
+  const badge = document.getElementById("intel-pivot-badge");
+  if (!grid) return;
+
+  const matches = pivotData.matches || [];
+  const foundCount = pivotData.found_count || 0;
+  if (badge) badge.textContent = `${foundCount} FOUND`;
+
+  if (matches.length === 0) return;
+
+  grid.innerHTML = "";
+  matches.forEach(m => {
+    const isFound = m.status === "FOUND";
+    const card = document.createElement(isFound ? "a" : "div");
+    card.className = `pivot-card ${isFound ? 'found' : 'not-found'}`;
+    if (isFound && m.url) {
+      card.href = m.url;
+      card.target = "_blank";
+      card.rel = "noopener noreferrer";
+    }
+
+    card.innerHTML = `
+      <div class="pivot-card-top">
+        <div class="pivot-card-identity">
+          <span class="pivot-icon">${m.icon || '🌐'}</span>
+          <span class="pivot-name">${escapeHtml(m.platform || '')}</span>
+        </div>
+        <span class="pivot-badge ${isFound ? 'verified' : 'none'}">${isFound ? 'FOUND' : 'NOT FOUND'}</span>
+      </div>
+      ${m.snippet ? `<div class="pivot-snippet">${escapeHtml(m.snippet)}</div>` : ''}
+    `;
+    grid.appendChild(card);
+  });
+}
+
+async function triggerCrossCorrelation() {
+  const inputEl = document.getElementById("correlate-target-input");
+  const resBox = document.getElementById("correlate-result-box");
+  if (!inputEl || !resBox) return;
+
+  const companion = inputEl.value.trim().replace(/^@/, "");
+  if (!companion) {
+    alert("Please enter a companion handle to compare (e.g. harsh_mishra_187).");
+    return;
+  }
+
+  const currentTarget = State.currentTargetValue ? State.currentTargetValue.replace(/^@/, "") : "swaraj_wattamwar1";
+
+  resBox.style.display = "block";
+  resBox.innerHTML = `Analyzing cross-correlation between <b>@${escapeHtml(currentTarget)}</b> and <b>@${escapeHtml(companion)}</b>...`;
+
+  try {
+    const res = await postJson("/api/chat/correlate", {
+      target_a: currentTarget,
+      target_b: companion
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const data = await res.json();
+
+    const mutuals = (data.mutual_companions || []).map(m => `@${m}`).join(", ") || "None identified";
+    const locs = (data.mutual_locations || []).join(", ") || "None shared";
+
+    resBox.innerHTML = `
+      <div style="font-weight:700;color:#38bdf8;margin-bottom:0.25rem;">
+        🔗 Correlation Score: <span style="color:#22c55e;">${data.correlation_score}% (${data.confidence})</span>
+      </div>
+      <div style="font-size:0.72rem;color:var(--text-color);margin-bottom:0.25rem;">
+        <b>Verdict:</b> ${escapeHtml(data.verdict || '')}
+      </div>
+      <div style="font-size:0.7rem;color:var(--text-muted);font-family:var(--font-mono);">
+        👥 <b>Mutual Associates:</b> ${escapeHtml(mutuals)}<br/>
+        📍 <b>Common Locations:</b> ${escapeHtml(locs)}
+      </div>
+    `;
+  } catch (err) {
+    resBox.innerHTML = `<span style="color:#ef4444;">Correlation query failed: ${escapeHtml(err.message)}</span>`;
+  }
+}
+
+// Global window bindings
+window.quickFillAndSend = quickFillAndSend;
+window.appendRecoveryTelemetryCard = appendRecoveryTelemetryCard;
+window.renderRecoveryTelemetryIntel = renderRecoveryTelemetryIntel;
+window.toggleSidebar = toggleSidebar;
+window.startNewInvestigation = startNewInvestigation;
+window.selectConversation = selectConversation;
+window.deleteConversation = deleteConversation;
+window.handleSidebarSearch = handleSidebarSearch;
+window.clearAllDeletedConversations = clearAllDeletedConversations;
+window.switchIntelTab = switchIntelTab;
+window.exportDossier = exportDossier;
+window.exportReport = exportDossier;
+window.openPrintPreview = openPrintPreview;
+window.renderLocationMap = renderLocationMap;
+window.renderActivityAnalytics = renderActivityAnalytics;
+window.renderNetworkGraph = renderNetworkGraph;
+window.renderNarrativeStory = renderNarrativeStory;
+window.renderPlatformPivot = renderPlatformPivot;
+window.triggerCrossCorrelation = triggerCrossCorrelation;
+
+function quickFillAndSend(text) {
+  if (!text) return;
+  if (Dom.input) {
+    Dom.input.value = text;
+  }
+  if (State.conversationId) {
+    appendUserMessage(text);
+    continueConversation(text);
+  } else {
+    appendUserMessage(text);
+    startConversation(text);
+  }
+}
+
+function appendRecoveryTelemetryCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "recovery-intelligence-card";
+
+  const uname = data.username || "target";
+  const fullName = data.full_name || uname;
+  const pk = data.pk || "Unavailable";
+  const recoveryStatus = data.recovery_status || "unknown";
+  const isDirect = recoveryStatus === "direct_dispatched" && (data.masked_email || data.masked_phone);
+  const isCheckpoint = recoveryStatus === "checkpoint_required";
+  const resetUrl = data.direct_reset_url || `https://www.instagram.com/accounts/password/reset/?username=${encodeURIComponent(uname)}`;
+
+  const candidates = data.unmasked_candidates || [];
+
+  let statusPill = isDirect
+    ? `<span class="recovery-status-pill" style="color:#10b981; border-color:rgba(16,185,129,0.4); background:rgba(16,185,129,0.15)">COORDINATES DECODED</span>`
+    : `<span class="recovery-status-pill" style="color:#f59e0b; border-color:rgba(245,158,11,0.4); background:rgba(245,158,11,0.15)">reCAPTCHA CHECKPOINT</span>`;
+
+  let coordsSection = "";
+  if (isDirect) {
+    coordsSection = `
+      <div class="recovery-coords-grid">
+        ${data.masked_email ? `
+        <div class="recovery-coord-box email-box">
+          <div class="recovery-coord-label">📧 REAL OBFUSCATED EMAIL HINT</div>
+          <div class="recovery-coord-value">${escapeHtml(data.masked_email)}</div>
+          <div class="recovery-coord-sub">Extracted directly from Instagram</div>
+        </div>` : ''}
+        ${data.masked_phone ? `
+        <div class="recovery-coord-box phone-box">
+          <div class="recovery-coord-label">📞 REAL OBFUSCATED PHONE HINT</div>
+          <div class="recovery-coord-value">${escapeHtml(data.masked_phone)}</div>
+          <div class="recovery-coord-sub">Extracted directly from Instagram</div>
+        </div>` : ''}
+      </div>
+    `;
+  } else {
+    coordsSection = `
+      <div style="background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.3); border-radius:6px; padding:0.75rem; margin-bottom:0.85rem; font-size:0.78rem;">
+        <div style="font-weight:700; color:#fbbf24; margin-bottom:0.35rem; display:flex; align-items:center; gap:0.4rem;">
+          <span>🛡️</span> <span>Meta Edge Protection: Google reCAPTCHA Enterprise Active</span>
+        </div>
+        <p style="color:var(--text-color); margin:0 0 0.5rem 0; line-height:1.4;">
+          Meta's anti-scraping shield serves an interactive reCAPTCHA before dispatching contact masks to automated scripts.
+        </p>
+        <div style="display:flex; flex-wrap:wrap; gap:0.4rem;">
+          <a href="${escapeHtml(resetUrl)}" target="_blank" rel="noopener noreferrer" class="btn-recovery-pivot" style="display:inline-flex; align-items:center; gap:0.35rem; text-decoration:none; background:#0ea5e9; color:#fff;">
+            <span>🔗</span> Open Official Instagram Password Reset
+          </a>
+        </div>
+        <div style="margin-top:0.5rem; font-size:0.72rem; color:var(--text-muted); font-family:var(--font-mono);">
+          💡 <strong>Tip:</strong> If you see the masked email (e.g. <code>n*******7@gmail.com</code>) on Instagram, paste it as <code>mask: n*******7@gmail.com</code> to instantly unmask and verify!
+        </div>
+      </div>
+    `;
+  }
+
+  let candidatesHtml = "";
+  if (candidates.length > 0) {
+    const listHtml = candidates.map((c, idx) => {
+      const isTop = idx === 0;
+      const isVerified = (c.confidence >= 98) || (data.confirmed_active_email && data.confirmed_active_email.email.toLowerCase() === c.email.toLowerCase());
+      const barColor = isVerified ? "#10b981" : (isTop ? "#10b981" : "#0ea5e9");
+      const badgeText = isVerified ? "🏆 100% VERIFIED REAL EMAIL" : `${c.confidence}% Match ${isTop ? '★' : ''}`;
+      return `
+        <div class="recovery-candidate-item ${isVerified ? 'top-match verified-active-lead' : (isTop ? 'top-match' : '')}" style="${isVerified ? 'border: 1.5px solid #10b981; background: rgba(16,185,129,0.08);' : ''}">
+          <div class="recovery-cand-header">
+            <span class="recovery-cand-email">🎯 <strong>${escapeHtml(c.email)}</strong></span>
+            <span class="recovery-cand-score" style="color:${barColor}; font-weight:700;">${badgeText}</span>
+          </div>
+          <div class="recovery-cand-meter">
+            <div class="recovery-meter-fill" style="width:${c.confidence}%; background:${barColor};"></div>
+          </div>
+          <div class="recovery-cand-rationale">${escapeHtml(c.rationale)}</div>
+          ${isVerified ? `
+          <div style="margin-top:0.35rem; font-size:0.75rem; color:#10b981; font-weight:600; display:flex; align-items:center; gap:0.35rem;">
+            <span>✅</span> Confirmed live registrations detected via automated Holehe chaining!
+          </div>` : `
+          <button class="btn-recovery-pivot" onclick="quickFillAndSend('${escapeHtml(c.holehe_action || 'verify email ' + c.email)}')">⚡ Verify via Holehe</button>
+          `}
+        </div>
+      `;
+    }).join("");
+
+    const titleText = data.confirmed_active_email ? "🎯 Verified Real Email Discovered (Holehe Chained):" : (isDirect ? "🎯 Heuristic Algorithmic Unmasked Candidates:" : "🎯 Target Identity-Derived Permutation Leads:");
+    candidatesHtml = `
+      <div class="recovery-candidates-section">
+        <div style="font-size:0.75rem; color:#38bdf8; font-weight:700; margin-bottom:0.5rem; text-transform:uppercase; letter-spacing:0.5px;">${titleText}</div>
+        <div class="recovery-candidates-list">${listHtml}</div>
+      </div>
+    `;
+  }
+
+  card.innerHTML = `
+    <div class="recovery-card-header">
+      <div class="recovery-header-left">
+        <span class="recovery-header-badge">🔐 INSTAGRAM RECOVERY RECONNAISSANCE</span>
+        <h3 class="recovery-title">@${escapeHtml(uname)} <span style="font-size:0.85rem; font-weight:normal; opacity:0.8">(${escapeHtml(fullName)})</span></h3>
+        <div style="font-size:0.7rem; color:var(--text-muted); font-family:var(--font-mono); margin-top:0.2rem;">Verified Instagram PK: <strong>${escapeHtml(pk)}</strong></div>
+      </div>
+      ${statusPill}
+    </div>
+
+    ${coordsSection}
+    ${candidatesHtml}
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function renderRecoveryTelemetryIntel(data) {
+  if (!data) return;
+  const card = document.getElementById("hub-recovery-card");
+  const content = document.getElementById("hub-recovery-content");
+  if (!card || !content) return;
+
+  const uname = data.username || "target";
+  const pk = data.pk || "Unavailable";
+  const recoveryStatus = data.recovery_status || "unknown";
+  const isDirect = recoveryStatus === "direct_dispatched" && (data.masked_email || data.masked_phone);
+  const resetUrl = data.direct_reset_url || `https://www.instagram.com/accounts/password/reset/?username=${encodeURIComponent(uname)}`;
+  const topCandidate = data.top_candidate || (data.unmasked_candidates && data.unmasked_candidates[0]);
+
+  let topHtml = "";
+  if (topCandidate) {
+    topHtml = `
+      <div style="background:rgba(16, 185, 129, 0.08); border:1px solid rgba(16, 185, 129, 0.3); border-radius:4px; padding:0.45rem 0.6rem; margin-top:0.4rem;">
+        <div style="display:flex; justify-content:space-between; font-size:0.75rem; font-weight:700;">
+          <span style="color:#10b981;">🎯 Top Candidate Lead:</span>
+          <span style="color:#10b981;">${topCandidate.confidence}% Match</span>
+        </div>
+        <div style="font-size:0.82rem; font-weight:700; color:#f8fafc; margin-top:0.25rem;">${escapeHtml(topCandidate.email)}</div>
+        <button class="btn-dossier-action" style="margin-top:0.35rem; width:100%; padding:0.35rem 0.5rem; font-size:0.72rem; background:#10b981; color:#0f172a; border:none; border-radius:4px; cursor:pointer; font-weight:700;" onclick="quickFillAndSend('${escapeHtml(topCandidate.holehe_action || 'verify email ' + topCandidate.email)}')">⚡ VERIFY VIA HOLEHE</button>
+      </div>
+    `;
+  }
+
+  let coordsHtml = "";
+  if (isDirect) {
+    coordsHtml = `
+      <div style="display:flex; flex-direction:column; gap:0.4rem;">
+        ${data.masked_email ? `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); padding:0.35rem 0.5rem; border-radius:4px; border:1px solid rgba(255,255,255,0.08);">
+          <span style="color:var(--text-muted); font-size:0.72rem;">Masked Email:</span>
+          <code style="color:#38bdf8; font-weight:700; font-size:0.78rem;">${escapeHtml(data.masked_email)}</code>
+        </div>` : ''}
+        ${data.masked_phone ? `
+        <div style="display:flex; justify-content:space-between; align-items:center; background:rgba(255,255,255,0.03); padding:0.35rem 0.5rem; border-radius:4px; border:1px solid rgba(255,255,255,0.08);">
+          <span style="color:var(--text-muted); font-size:0.72rem;">Masked Phone:</span>
+          <code style="color:#38bdf8; font-weight:700; font-size:0.78rem;">${escapeHtml(data.masked_phone)}</code>
+        </div>` : ''}
+      </div>
+    `;
+  } else {
+    coordsHtml = `
+      <div style="font-size:0.72rem; color:#fbbf24; background:rgba(245,158,11,0.08); padding:0.4rem 0.5rem; border-radius:4px; border:1px solid rgba(245,158,11,0.3); margin-bottom:0.35rem;">
+        🛡️ Meta reCAPTCHA Active on Reset Gateway.
+        <a href="${escapeHtml(resetUrl)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; display:block; margin-top:0.25rem; font-weight:700; text-decoration:none;">🔗 Open Reset Page ↗</a>
+      </div>
+      <div style="font-size:0.7rem; color:var(--text-muted); font-family:var(--font-mono);">
+        Real Target PK: <strong style="color:#f8fafc;">${escapeHtml(pk)}</strong>
+      </div>
+    `;
+  }
+
+  content.innerHTML = `
+    ${coordsHtml}
+    ${topHtml}
+  `;
+
+  card.style.display = "block";
+}
+
+function appendHandleMutationCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "handle-mutation-card";
+
+  const rootHandle = data.root_handle || "target";
+  const fullName = data.full_name || "";
+  const matches = data.discovered_matches || [];
+  const allMutations = data.mutations_evaluated || [];
+
+  let matchesHtml = "";
+  if (matches.length > 0) {
+    const listHtml = matches.map(m => `
+      <div class="mutation-match-item">
+        <div class="mutation-match-left">
+          <span class="mutation-plat-icon">${m.icon || '🌐'}</span>
+          <div class="mutation-plat-info">
+            <span class="mutation-plat-name">${escapeHtml(m.platform)}</span>
+            <code class="mutation-handle-tag">@${escapeHtml(m.handle)}</code>
+          </div>
+        </div>
+        <div class="mutation-match-meta">
+          <span class="mutation-strategy-pill">${escapeHtml(m.mutation_strategy || 'Pattern Match')}</span>
+          <a href="${escapeHtml(m.url)}" target="_blank" rel="noopener noreferrer" class="btn-mutation-open">Open Profile ↗</a>
+        </div>
+      </div>
+    `).join("");
+
+    matchesHtml = `
+      <div class="mutation-matches-section">
+        <div class="mutation-section-title">🔥 DISCOVERED ALTERNATE PLATFORMS (${matches.length})</div>
+        <div class="mutation-matches-list">${listHtml}</div>
+      </div>
+    `;
+  } else {
+    matchesHtml = `
+      <div class="mutation-empty-box">
+        No immediate public profiles discovered on standard major registries. Target may use private or customized alias structures.
+      </div>
+    `;
+  }
+
+  let candidatesPills = allMutations.slice(0, 10).map(c => `
+    <span class="mutation-cand-pill" title="${escapeHtml(c.strategy)}">
+      <code>@${escapeHtml(c.handle)}</code>
+      <span class="mutation-cand-score">${c.confidence}%</span>
+    </span>
+  `).join("");
+
+  card.innerHTML = `
+    <div class="mutation-card-header">
+      <div class="mutation-header-left">
+        <span class="mutation-header-badge">🔀 AI HANDLE MUTATION ENGINE</span>
+        <h3 class="mutation-title">@${escapeHtml(rootHandle)} ${fullName ? `<span style="font-size:0.85rem; font-weight:normal; opacity:0.8">(${escapeHtml(fullName)})</span>` : ''}</h3>
+        <div class="mutation-subtext">Swept ${allMutations.length} psychological variants across 10+ social registries</div>
+      </div>
+      <span class="mutation-count-pill">${matches.length} MATCHES</span>
+    </div>
+
+    ${matchesHtml}
+
+    <div class="mutation-patterns-drawer">
+      <div class="mutation-patterns-title">🎯 Synthesized Pattern Variants:</div>
+      <div class="mutation-pills-wrap">${candidatesPills}</div>
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+}
+
+function appendFacialBiometricCard(data) {
+  if (!data) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "OG";
+
+  const card = document.createElement("div");
+  card.className = "facial-biometric-card";
+
+  const target = data.target_username || "target";
+  const label = data.candidate_label || "Candidate Profile";
+  const score = Math.max(0, Math.min(100, Number(data.match_confidence || 0)));
+  const classification = data.classification || "UNKNOWN";
+  const badgeEmoji = data.badge_emoji || "👤";
+  const badgeText = data.badge_text || classification;
+  const summary = data.forensic_summary || "";
+  const markers = data.anatomical_markers || [];
+  const differences = data.key_differences || [];
+
+  const refThumb = data.reference_thumbnail || "";
+  const candThumb = data.candidate_thumbnail || "";
+
+  const isVerified = score >= 85;
+  const scoreColor = isVerified ? "#10b981" : (score >= 65 ? "#38bdf8" : "#f59e0b");
+  const ringCircumference = 2 * Math.PI * 38;
+  const targetOffset = ringCircumference * (1 - score / 100);
+
+  let markersHtml = markers.map(m => `
+    <li class="biometric-marker-item marker-match">
+      <span class="marker-icon">✓</span>
+      <span class="marker-text">${escapeHtml(m)}</span>
+    </li>
+  `).join("");
+
+  let diffsHtml = differences.map(d => `
+    <li class="biometric-marker-item marker-diff">
+      <span class="marker-icon">!</span>
+      <span class="marker-text">${escapeHtml(d)}</span>
+    </li>
+  `).join("");
+
+  card.innerHTML = `
+    <div class="biometric-card-header">
+      <div class="biometric-header-left">
+        <span class="biometric-header-badge">FACIAL BIOMETRIC VERIFICATION</span>
+        <h3 class="biometric-title">@${escapeHtml(target)} <span style="font-size:0.85rem; font-weight:normal; opacity:0.7">vs</span> ${escapeHtml(label)}</h3>
+      </div>
+      <span class="biometric-status-pill" style="border-color:${scoreColor}; color:${scoreColor}; background:var(--bg-elevated);">
+        ${badgeEmoji} ${escapeHtml(badgeText)}
+      </span>
+    </div>
+
+    <div class="biometric-compare-row">
+      <div class="biometric-avatar-col">
+        <div class="biometric-thumb-frame">
+          <img src="${refThumb}" alt="Reference Avatar" class="biometric-thumb-img" />
+          <div class="biometric-thumb-tag">REFERENCE AVATAR</div>
+        </div>
+      </div>
+
+      <div class="biometric-gauge-col">
+        <div class="biometric-ring-wrap">
+          <svg class="biometric-ring-svg" viewBox="0 0 88 88" aria-hidden="true">
+            <circle class="biometric-ring-bg" cx="44" cy="44" r="38"></circle>
+            <circle class="biometric-ring-progress" cx="44" cy="44" r="38"
+              stroke="${scoreColor}"
+              stroke-dasharray="${ringCircumference.toFixed(2)}"
+              stroke-dashoffset="${ringCircumference.toFixed(2)}"></circle>
+          </svg>
+          <div class="biometric-ring-center">
+            <div class="biometric-score-num" style="color:${scoreColor};">${score}%</div>
+            <div class="biometric-score-label">MATCH</div>
+          </div>
+        </div>
+        <div class="biometric-confidence-bar">
+          <div class="biometric-confidence-fill" style="width:0%; background:${scoreColor}; transition:width 820ms var(--ease-out);"></div>
+        </div>
+      </div>
+
+      <div class="biometric-avatar-col">
+        <div class="biometric-thumb-frame">
+          <img src="${candThumb}" alt="Candidate Avatar" class="biometric-thumb-img" />
+          <div class="biometric-thumb-tag">CANDIDATE AVATAR</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="biometric-summary-box">
+      <div class="biometric-summary-title">Forensic Biometric Evaluation</div>
+      <p class="biometric-summary-text">${escapeHtml(summary)}</p>
+    </div>
+
+    ${markers.length > 0 ? `
+    <div class="biometric-markers-box">
+      <div class="biometric-markers-title">Anatomical Biometric Consistency</div>
+      <ul class="biometric-markers-list">${markersHtml}</ul>
+    </div>` : ''}
+
+    ${differences.length > 0 ? `
+    <div class="biometric-markers-box" style="margin-top:0.4rem;">
+      <div class="biometric-markers-title" style="color:var(--amber);">Differentiating Artifacts</div>
+      <ul class="biometric-markers-list">${diffsHtml}</ul>
+    </div>` : ''}
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+  scrollBottom();
+
+  requestAnimationFrame(() => {
+    requestAnimationFrame(() => {
+      const ringEl = card.querySelector(".biometric-ring-progress");
+      const fillEl = card.querySelector(".biometric-confidence-fill");
+      if (ringEl) ringEl.style.strokeDashoffset = targetOffset.toFixed(2);
+      if (fillEl) fillEl.style.width = `${score}%`;
+    });
+  });
+}
+

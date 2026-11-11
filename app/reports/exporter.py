@@ -234,6 +234,7 @@ def generate_markdown_report(case: Case) -> str:
     contact_leads: list[dict[str, str]] = []
     git_commit_leads: list[dict[str, Any]] = []
     gravatar_leads: list[dict[str, Any]] = []
+    instagram_profiles: list[dict[str, Any]] = []
     employees_found: list[dict[str, str]] = []
     reputation_notes: list[str] = []
     seen_urls: set[str] = set()
@@ -287,6 +288,27 @@ def generate_markdown_report(case: Case) -> str:
                     "source": "Instagram API",
                     "notes": "Permanent numeric ID",
                 })
+
+        # 3b. Instagram Profile Forensics (Bio, Followers, Posts)
+        if (
+            "instagram profile verified" in title.lower()
+            or src_dom == "instagram.com"
+            or "osintgram" in title.lower()
+            or raw.get("provider") == "osintgram_public_web"
+        ):
+            if raw.get("followers") or raw.get("bio") or raw.get("posts") or raw.get("profile_pic_url"):
+                u_cand = raw.get("username") or target_norm
+                if not any(ig["username"] == u_cand for ig in instagram_profiles):
+                    instagram_profiles.append({
+                        "username": u_cand,
+                        "full_name": raw.get("full_name") or u_cand,
+                        "followers": raw.get("followers") or "0",
+                        "following": raw.get("following") or "0",
+                        "posts": raw.get("posts") or "0",
+                        "bio": raw.get("bio") or "",
+                        "profile_pic_url": raw.get("profile_pic_url") or "",
+                        "url": src_url or f"https://www.instagram.com/{u_cand}/",
+                    })
 
         # 4. Scraped Web Leads from Dork Executor
         if "web lead:" in title.lower() or ev.get("source_type") == "scraped_web_lead":
@@ -490,6 +512,36 @@ def generate_markdown_report(case: Case) -> str:
 
         md.append("")
 
+    # --- Section 1c: Instagram Profile Forensics & Media ---
+    if instagram_profiles:
+        md.append("## 📸 Instagram Profile Forensics & Media Intelligence")
+        for igp in instagram_profiles:
+            u_name = igp.get("username", "")
+            fn = igp.get("full_name") or u_name
+            flw = igp.get("followers", "0")
+            flg = igp.get("following", "0")
+            pst = igp.get("posts", "0")
+            bio = igp.get("bio") or "No biography provided"
+            pic = igp.get("profile_pic_url", "")
+            if pic:
+                md.append(f"![Profile Picture of {u_name}]({pic})\n")
+
+            md.append("| Target Field | Verified Profile Intelligence |")
+            md.append("| :--- | :--- |")
+            md.append(f"| **Instagram Handle** | `@{u_name}` |")
+            md.append(f"| **Full Name** | **{fn}** |")
+            md.append(f"| **Followers Count** | **{flw}** |")
+            md.append(f"| **Following Count** | **{flg}** |")
+            md.append(f"| **Total Posts Count** | **{pst} Posts** |")
+            md.append(f"| **Direct Profile URL** | [instagram.com/{u_name}](https://www.instagram.com/{u_name}/) |")
+            md.append("")
+            md.append(f"**💬 Extracted Biography:**\n> *\"{bio}\"*")
+            md.append("")
+            md.append("**📷 Anonymous Timeline & Stories Viewers (Zero Login / Zero Tracking):**")
+            md.append(f"- 🌐 **Picuki Viewer:** [picuki.com/profile/{u_name}](https://www.picuki.com/profile/{u_name})")
+            md.append(f"- 🌐 **Dumpor Archive:** [dumpor.io/v/{u_name}](https://dumpor.io/v/{u_name})")
+            md.append("")
+
     # --- Section 2: Confirmed Accounts (Brand Icon Cards) ---
     md.append("## 🌐 Confirmed Accounts & Social Profiles")
     md.append("*Click any platform card to redirect directly to the target profile:*")
@@ -646,3 +698,221 @@ def generate_markdown_report(case: Case) -> str:
     md.append("</details>")
 
     return "\n".join(md)
+
+
+def generate_html_dossier(case: Case, custom_markdown: str | None = None) -> str:
+    """
+    Generates a publication-grade, self-contained HTML intelligence dossier.
+    Features:
+    - Dark & print-friendly CSS with responsive layout
+    - Visual brand cards, tables, quotes, and evidence register
+    - Print `@media print` rules allowing clean PDF generation via Ctrl+P / Cmd+P
+    """
+    md_text = custom_markdown or generate_markdown_report(case)
+
+    # Simple, robust markdown to HTML conversion for dossier structure
+    # Convert headings
+    html_body = md_text
+    html_body = re.sub(r"^### (.*?)$", r"<h3>\1</h3>", html_body, flags=re.MULTILINE)
+    html_body = re.sub(r"^## (.*?)$", r"<h2>\1</h2>", html_body, flags=re.MULTILINE)
+    html_body = re.sub(r"^# (.*?)$", r"<h1>\1</h1>", html_body, flags=re.MULTILINE)
+
+    # Convert blockquotes
+    html_body = re.sub(r"^> (.*?)$", r"<blockquote>\1</blockquote>", html_body, flags=re.MULTILINE)
+
+    # Convert bold and italic
+    html_body = re.sub(r"\*\*(.*?)\*\*", r"<strong>\1</strong>", html_body)
+    html_body = re.sub(r"\*(.*?)\*", r"<em>\1</em>", html_body)
+
+    # Convert inline code
+    html_body = re.sub(r"`(.*?)`", r"<code>\1</code>", html_body)
+
+    # Convert image links [![alt](img)](url)
+    html_body = re.sub(
+        r"\[\!\[(.*?)\]\((.*?)\)\]\((.*?)\)",
+        r'<a href="\3" target="_blank" rel="noopener noreferrer"><img src="\2" alt="\1" class="dossier-img" referrerpolicy="no-referrer"/></a>',
+        html_body,
+    )
+    # Convert standalone images ![alt](img)
+    html_body = re.sub(
+        r"\!\[(.*?)\]\((.*?)\)",
+        r'<img src="\2" alt="\1" class="dossier-img" referrerpolicy="no-referrer"/>',
+        html_body,
+    )
+
+    # Convert markdown links [text](url)
+    html_body = re.sub(
+        r"\[(.*?)\]\((.*?)\)",
+        r'<a href="\2" target="_blank" rel="noopener noreferrer">\1</a>',
+        html_body,
+    )
+
+    # Convert unordered lists
+    html_body = re.sub(r"^\* (.*?)$", r"<li>\1</li>", html_body, flags=re.MULTILINE)
+    html_body = re.sub(r"^- (.*?)$", r"<li>\1</li>", html_body, flags=re.MULTILINE)
+
+    # Convert newlines in paragraph blocks
+    paragraphs = html_body.split("\n\n")
+    formatted_p = []
+    for p in paragraphs:
+        p_strip = p.strip()
+        if not p_strip:
+            continue
+        if p_strip.startswith("<h") or p_strip.startswith("<blockquote") or p_strip.startswith("<details") or p_strip.startswith("<div") or p_strip.startswith("<li>") or p_strip.startswith("<table"):
+            formatted_p.append(p_strip)
+        else:
+            formatted_p.append(f"<p>{p_strip.replace(chr(10), '<br/>')}</p>")
+
+    content_html = "\n".join(formatted_p)
+
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>OSINT Intelligence Dossier — Case #{case.id}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;600&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root {{
+      --bg: #090d16;
+      --card-bg: #111827;
+      --border: #1f2937;
+      --text: #f3f4f6;
+      --text-muted: #9ca3af;
+      --cyan: #06b6d4;
+      --emerald: #10b981;
+      --amber: #f59e0b;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'Fira Code', monospace;
+    }}
+    * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+    body {{
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      padding: 2rem 1rem;
+    }}
+    .dossier-container {{
+      max-width: 960px;
+      margin: 0 auto;
+      background: var(--card-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 2.5rem;
+      box-shadow: 0 10px 30px rgba(0,0,0,0.5);
+    }}
+    .dossier-header-bar {{
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 2rem;
+    }}
+    .dossier-badge {{
+      display: inline-block;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      padding: 0.25rem 0.6rem;
+      background: rgba(6, 182, 212, 0.15);
+      color: var(--cyan);
+      border: 1px solid rgba(6, 182, 212, 0.4);
+      border-radius: 4px;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+    }}
+    .btn-print {{
+      background: var(--cyan);
+      color: #000;
+      border: none;
+      padding: 0.5rem 1rem;
+      border-radius: 6px;
+      font-weight: 600;
+      font-size: 0.85rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: all 0.2s;
+    }}
+    .btn-print:hover {{
+      background: #22d3ee;
+      transform: translateY(-1px);
+    }}
+    h1 {{ font-size: 1.85rem; color: #fff; margin-bottom: 0.75rem; }}
+    h2 {{ font-size: 1.35rem; color: var(--cyan); margin-top: 2rem; margin-bottom: 0.75rem; border-bottom: 1px solid var(--border); padding-bottom: 0.4rem; }}
+    h3 {{ font-size: 1.1rem; color: #e5e7eb; margin-top: 1.25rem; margin-bottom: 0.5rem; }}
+    p {{ margin-bottom: 1rem; color: var(--text); }}
+    a {{ color: var(--cyan); text-decoration: none; }}
+    a:hover {{ text-decoration: underline; }}
+    code {{
+      font-family: var(--font-mono);
+      background: rgba(255,255,255,0.06);
+      color: #38bdf8;
+      padding: 0.15rem 0.4rem;
+      border-radius: 4px;
+      font-size: 0.88em;
+    }}
+    blockquote {{
+      border-left: 3px solid var(--cyan);
+      padding: 0.5rem 1rem;
+      background: rgba(6, 182, 212, 0.05);
+      border-radius: 0 6px 6px 0;
+      margin: 1rem 0;
+      color: #e0f2fe;
+      font-style: italic;
+    }}
+    li {{ margin-left: 1.5rem; margin-bottom: 0.4rem; }}
+    table {{ width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.9rem; }}
+    th, td {{ padding: 0.6rem 0.8rem; border: 1px solid var(--border); text-align: left; }}
+    th {{ background: rgba(255,255,255,0.04); color: var(--cyan); font-family: var(--font-mono); font-size: 0.8rem; }}
+    details {{
+      background: rgba(255,255,255,0.02);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 1rem;
+      margin: 1.5rem 0;
+    }}
+    summary {{ cursor: pointer; color: var(--cyan); font-weight: 600; }}
+    .dossier-img {{
+      max-width: 280px;
+      max-height: 280px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      margin: 0.75rem 0;
+      display: block;
+      object-fit: cover;
+    }}
+    @media print {{
+      body {{ background: #fff; color: #111; padding: 0; }}
+      .dossier-container {{ box-shadow: none; border: none; padding: 0; max-width: 100%; }}
+      .btn-print {{ display: none; }}
+      h2 {{ color: #0284c7; border-color: #e2e8f0; }}
+      code {{ background: #f1f5f9; color: #0369a1; border: 1px solid #cbd5e1; }}
+      blockquote {{ background: #f0f9ff; border-left-color: #0284c7; color: #0369a1; }}
+      table, th, td {{ border-color: #cbd5e1; }}
+      th {{ background: #f8fafc; color: #0f172a; }}
+    }}
+  </style>
+</head>
+<body>
+  <div class="dossier-container">
+    <div class="dossier-header-bar">
+      <div>
+        <span class="dossier-badge">OSINT Intelligence Dossier</span>
+        <div style="font-size:0.8rem;color:var(--text-muted);font-family:var(--font-mono);margin-top:0.3rem;">Case ID: #{case.id} &nbsp;|&nbsp; Generated via OsintGpt Engine</div>
+      </div>
+      <button class="btn-print" onclick="window.print()">
+        <span>🖨️</span> Print Dossier (PDF)
+      </button>
+    </div>
+
+    <div class="dossier-content">
+      {content_html}
+    </div>
+  </div>
+</body>
+</html>"""

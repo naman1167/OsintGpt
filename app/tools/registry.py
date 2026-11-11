@@ -1,4 +1,6 @@
+import os
 import shutil
+import sys
 from typing import Any
 
 from app.config import settings
@@ -177,10 +179,41 @@ def get_osint_tools_summary() -> list[dict[str, Any]]:
                 settings.ENABLE_OPTIONAL_TOOLS or getattr(settings, "ENABLE_PHONEINFOGA", False)
             )
             phoneinfoga_exe = getattr(settings, "PHONEINFOGA_PATH", "phoneinfoga")
-            configured = bool(shutil.which(phoneinfoga_exe) or shutil.which("phoneinfoga"))
+            venv_pi = os.path.join(os.path.dirname(sys.executable), phoneinfoga_exe)
+            configured = bool(
+                (os.path.isfile(venv_pi) and os.access(venv_pi, os.X_OK))
+                or shutil.which(phoneinfoga_exe)
+                or shutil.which("phoneinfoga")
+                or os.path.isfile("/opt/homebrew/bin/phoneinfoga")
+            )
+        elif name == "ignorant":
+            enabled = bool(
+                settings.ENABLE_OPTIONAL_TOOLS or getattr(settings, "ENABLE_IGNORANT", True)
+            )
+            ig_exe = getattr(settings, "IGNORANT_PATH", "ignorant")
+            venv_ig = os.path.join(os.path.dirname(sys.executable), ig_exe)
+            configured = bool(
+                (os.path.isfile(venv_ig) and os.access(venv_ig, os.X_OK))
+                or shutil.which(ig_exe)
+                or shutil.which("ignorant")
+            )
+        elif name == "whatsapp_probe":
+            enabled = bool(
+                settings.ENABLE_OPTIONAL_TOOLS or getattr(settings, "ENABLE_WHATSAPP_PROBE", True)
+            )
+            configured = True
+        elif name == "osintgram":
+            enabled = bool(getattr(settings, "OSINTGRAM_ENABLED", True))
+            repo_path = getattr(settings, "OSINTGRAM_REPO_PATH", "")
+            configured = bool(
+                (repo_path and os.path.isdir(repo_path))
+                or getattr(settings, "INSTAGRAM_SESSION_ID", None)
+                or True  # Public GraphQL + web profile fallback always active
+            )
         elif name == "tesseract":
             enabled = True
-            configured = bool(shutil.which("tesseract"))
+            # Supported via local tesseract binary OR Gemini Vision OCR fallback
+            configured = bool(shutil.which("tesseract") or getattr(settings, "GEMINI_API_KEY", None))
         elif name in (
             "dns_domain",
             "rdap",
@@ -205,6 +238,8 @@ def get_osint_tools_summary() -> list[dict[str, Any]]:
             "dork_executor",
             "profile_bio_scraper",
             "wayback_machine",
+            "github_commit_recon",
+            "gravatar_probe",
         ):
             # Local safe zero-external-request or public unauthenticated tools
             enabled = True

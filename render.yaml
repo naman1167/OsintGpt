@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: osintgpt
+    runtime: docker
+    dockerfilePath: ./Dockerfile
+    plan: starter
+    healthCheckPath: /api/health
+    disk:
+      name: osintgpt-data
+      mountPath: /app/data
+      sizeGB: 1
+    envVars:
+      - key: APP_ENV
+        value: production
+      - key: DATABASE_URL
+        value: sqlite:////app/data/fraudtrace.db
+      - key: LLM_PROVIDER
+        value: gemini
+      - key: ENABLE_OPTIONAL_TOOLS
+        value: "true"
+      - key: ENFORCE_WORKSPACE_ISOLATION
+        value: "true"
+      - key: RATE_LIMIT_ENABLED
+        value: "true"
+      - key: RATE_LIMIT_RPM
+        value: "30"
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: ADMIN_TOKEN
+        generateValue: true
+      - key: WORKSPACE_COOKIE_SECRET
+        generateValue: true

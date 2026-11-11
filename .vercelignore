@@ -6,6 +6,7 @@ __pycache__
 .github
 tests
 docs
+tools
 opentrace-local
 reverse_out
 data/*.db

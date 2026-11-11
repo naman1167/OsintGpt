@@ -41,6 +41,9 @@ coverage.xml
 .hypothesis/
 
 # Databases
+*.db
+*.db-journal
+*.db-wal
 data/*.db
 data/*.db-journal
 data/*.db-wal
@@ -48,3 +51,4 @@ data/*.db-wal
 # OS files
 .DS_Store
 Thumbs.db
+.vercel

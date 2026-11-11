@@ -93,9 +93,10 @@ class GravatarAdapter(OSINTToolProvider):
         if not data.get("found"):
             return OSINTToolOutput(
                 provider_name=self.metadata.name,
-                status="no_results",
+                status="partial",
                 input_type=tool_input.input_type,
                 input_value=email,
+                error_message=f"No public Gravatar identity profile registered for email hash {md5_hash[:10]}...",
                 evidence_items=[],
                 disclaimer=_DISCLAIMER,
             )
@@ -120,6 +121,15 @@ class GravatarAdapter(OSINTToolProvider):
             f"Avatar URL: {avatar_url}"
         )
 
+        payload_dict = {
+            "email": email,
+            "display_name": display_name,
+            "about_me": about_me,
+            "location": location,
+            "avatar_url": avatar_url,
+            "accounts": accounts,
+            "profile_url": profile_url,
+        }
         evidence_items.append(
             OSINTEvidenceData(
                 source_type="gravatar_profile",
@@ -128,16 +138,13 @@ class GravatarAdapter(OSINTToolProvider):
                 title=f"Gravatar Identity: {display_name or email}",
                 snippet_or_excerpt=snip,
                 confidence="high",
-                raw_data_json=json.dumps({
-                    "email": email,
+                raw_data=payload_dict,
+                normalized_fields={
                     "display_name": display_name,
-                    "about_me": about_me,
                     "location": location,
                     "avatar_url": avatar_url,
-                    "accounts": accounts,
-                    "profile_url": profile_url,
-                }),
-                collected_at=datetime.datetime.now(datetime.UTC),
+                    "linked_accounts": account_names,
+                },
             )
         )
 

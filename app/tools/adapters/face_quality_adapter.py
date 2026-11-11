@@ -62,19 +62,24 @@ class FaceQualityAdapter(OSINTToolProvider):
 
     async def execute(self, tool_input: OSINTToolInput) -> OSINTToolOutput:
         """
-        Assesses image quality and presence of subject framing locally.
+        Assesses image quality and presence of subject framing locally or from public image URL.
         """
-        image_path = tool_input.value.strip()
+        from app.tools.adapters.image_ref_helper import resolved_image_path
 
-        if not os.path.exists(image_path):
-            return OSINTToolOutput(
-                provider_name=self.metadata.name,
-                status="error",
-                input_type="image_ref",
-                input_value=image_path,
-                error_message=f"Image file not found at path '{image_path}'.",
-                disclaimer=self.metadata.limitations_disclaimer,
-            )
+        orig_ref = tool_input.value.strip()
+        async with resolved_image_path(orig_ref) as (image_path, err):
+            if not image_path:
+                return OSINTToolOutput(
+                    provider_name=self.metadata.name,
+                    status="error",
+                    input_type="image_ref",
+                    input_value=orig_ref,
+                    error_message=err or f"Image file not found at path '{orig_ref}'.",
+                    disclaimer=self.metadata.limitations_disclaimer,
+                )
+            return self._execute_local(image_path, orig_ref)
+
+    def _execute_local(self, image_path: str, orig_ref: str) -> OSINTToolOutput:
 
         try:
             with Image.open(image_path) as img:

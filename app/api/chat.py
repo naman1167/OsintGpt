@@ -16,10 +16,11 @@ import io
 import json
 from typing import Any
 
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.core.chat_agent import (
     ExtractedClue,
     InvestigationChatState,
@@ -28,13 +29,16 @@ from app.core.chat_agent import (
     execute_chat_agent_loop,
     extract_clues_from_text,
 )
+from app.core.cross_correlation_engine import correlate_two_targets
 from app.core.gemini_chat import (
     gemini_reason_and_extract,
     generate_gemini_chat_response,
 )
+from app.core.multi_platform_pivot import probe_multi_platform_profiles
+from app.core.security import get_workspace_id, rate_limit_expensive
 from app.db import get_db
-from app.models import Case, Evidence, TargetInput
-from app.reports.exporter import generate_json_report, generate_markdown_report
+from app.models import Case, Evidence, InvestigationBranch, Relationship, TargetInput
+from app.reports.exporter import generate_html_dossier, generate_json_report, generate_markdown_report
 from app.storage.repositories import audit_repository as audit_repo
 from app.storage.repositories import conversation_repository as conv_repo
 from app.storage.repositories import message_repository as msg_repo
@@ -59,6 +63,17 @@ class ContinueMessageRequest(BaseModel):
     content: str = Field(..., description="Follow-up message or additional clues")
 
 
+class PivotRequest(BaseModel):
+    """POST /conversations/{conversation_id}/pivot — chain into a new finding."""
+
+    pivot_target: str = Field(..., description="Target handle/entity discovered from parent finding")
+    target_type: str = Field("username", description="Type of target (username, email, phone, etc.)")
+    parent_target: str = Field("", description="Parent target from which this lead originated")
+    parent_platform: str = Field("general", description="Platform where parent finding was located")
+    reason: str = Field("", description="Optional context or reason for the pivot")
+    search_depth: int = Field(1, description="Recursion depth for the pivot scan")
+
+
 class ApprovePlanRequest(BaseModel):
     approved: bool = True
     search_depth: int = 1
@@ -70,7 +85,23 @@ class ExportRequest(BaseModel):
 
 class OsintgramActionRequest(BaseModel):
     command: str = Field(..., description="info | propic | captions | hashtags | photos | exit")
+
+
+class CorrelateRequest(BaseModel):
+    target_a: str = Field(..., description="First target username/handle")
+    target_b: str = Field(..., description="Second target username/handle")
     username: str | None = None
+
+
+class MediaForensicsRequest(BaseModel):
+    image_url: str = Field(..., description="Public image URL to analyze")
+    target_handle: str | None = Field(None, description="Associated username or profile handle")
+    platform: str | None = Field("general", description="Source platform (Instagram, GitHub, Reddit)")
+
+
+class SetInstagramSessionRequest(BaseModel):
+    session_id: str = Field(..., description="Instagram sessionid cookie value")
+    conversation_id: str | None = Field(None, description="Optional active conversation ID to enrich")
 
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
@@ -116,6 +147,35 @@ def _build_state_response(
         }
     if state.activity_log:
         response["activity"] = state.activity_log
+    if getattr(state, "last_engagement", None):
+        response["engagement"] = state.last_engagement
+    if getattr(state, "last_chrono_timeline", None):
+        response["chrono_timeline"] = state.last_chrono_timeline
+    if getattr(state, "last_highlights", None):
+        response["highlights"] = state.last_highlights
+    if getattr(state, "last_media_forensics", None):
+        response["media_forensics"] = state.last_media_forensics
+    if getattr(state, "last_social_graph", None):
+        response["social_graph"] = state.last_social_graph
+    if getattr(state, "last_interest_profile", None):
+        response["interest_profile"] = state.last_interest_profile
+    if getattr(state, "last_platform_pivot", None):
+        response["platform_pivot"] = state.last_platform_pivot
+    if getattr(state, "last_financial_identifiers", None):
+        response["financial_identifiers"] = state.last_financial_identifiers
+    if getattr(state, "last_correlation", None):
+        response["correlation"] = state.last_correlation
+    if getattr(state, "last_recovery_telemetry", None):
+        response["recovery_telemetry"] = state.last_recovery_telemetry
+    if getattr(state, "last_handle_mutations", None):
+        response["handle_mutations"] = state.last_handle_mutations
+    if getattr(state, "last_facial_biometrics", None):
+        response["facial_biometrics"] = state.last_facial_biometrics
+    if getattr(state, "last_chrono_timeline", None):
+        if state.last_chrono_timeline.get("narrative"):
+            response["narrative"] = state.last_chrono_timeline["narrative"]
+        if state.last_chrono_timeline.get("travel_routes"):
+            response["travel_routes"] = state.last_chrono_timeline["travel_routes"]
 
     # Check for Instagram clues to attach Osintgram Command Hub (strictly for Instagram)
     ig_target = None
@@ -148,6 +208,52 @@ def _build_state_response(
             ],
         }
 
+    # Dynamic Follow-Up Pivot Recommendations
+    followups: list[dict[str, str]] = []
+    seen_followups: set[str] = set()
+
+    if ig_target:
+        followups.append({
+            "action": "instagram_deep",
+            "label": f"📸 Mirror Instagram @{ig_target} bio & media",
+            "target": ig_target,
+            "type": "instagram",
+            "parent": ig_target,
+        })
+        seen_followups.add(ig_target.lower())
+
+    for c in all_clues:
+        if not c.safe_to_process:
+            continue
+        val = (c.normalized_value or c.raw_value).lstrip("@").strip()
+        low_val = val.lower()
+        if low_val in seen_followups:
+            continue
+
+        if c.type in ("username", "display_name"):
+            seen_followups.add(low_val)
+            followups.append({
+                "action": "pivot_deep_scan",
+                "label": f"🔍 Pivot: Deep scan @{val}",
+                "target": val,
+                "type": "username",
+                "parent": ig_target or val,
+            })
+        elif c.type == "email":
+            seen_followups.add(low_val)
+            followups.append({
+                "action": "email_gateways",
+                "label": f"📧 Probe gateways for {val}",
+                "target": val,
+                "type": "email",
+                "parent": ig_target or val,
+            })
+
+        if len(followups) >= 3:
+            break
+
+    response["suggested_followups"] = followups
+
     if state.final_report:
         # final_report is a markdown string — wrap into report dict for the UI
         response["report"] = {
@@ -165,13 +271,49 @@ def _build_state_response(
     return response
 
 
-def _get_or_restore_conversation(conversation_id: str, db: Session) -> InvestigationChatState:
-    """Finds or seamlessly rehydrates an active conversation state."""
+def _assert_conversation_access(
+    conversation_id: str,
+    request: Request | None,
+    db: Session | None = None,
+) -> dict[str, Any] | None:
+    """Enforce per-workspace conversation isolation when workspace enforcement is active."""
+    doc = conv_repo.get_by_id(conversation_id, db=db)
+    if request is None or not getattr(settings, "ENFORCE_WORKSPACE_ISOLATION", True):
+        return doc
+
+    req_ws = get_workspace_id(request)
+    is_prod = getattr(settings, "APP_ENV", "development").lower() == "production"
+
+    if doc is None:
+        if is_prod:
+            raise HTTPException(status_code=404, detail="Conversation not found.")
+        return None
+
+    doc_ws = doc.get("workspace_id")
+    if doc_ws is not None and doc_ws != req_ws:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    if doc_ws is None and is_prod:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+    return doc
+
+
+def _get_or_restore_conversation(
+    conversation_id: str,
+    db: Session,
+    request: Request | None = None,
+) -> InvestigationChatState:
+    """Finds or seamlessly rehydrates an active conversation state from SQLite after access check."""
+    doc = _assert_conversation_access(conversation_id, request, db)
+
     if conversation_id in _ACTIVE_CONVERSATIONS:
         return _ACTIVE_CONVERSATIONS[conversation_id]
+    case: Case | None = None
+    if doc and doc.get("case_id"):
+        case = db.query(Case).filter(Case.id == doc["case_id"]).first()
 
-    doc = conv_repo.get_by_id(conversation_id)
-    case = db.query(Case).order_by(Case.id.desc()).first()
+    if not case:
+        case = db.query(Case).order_by(Case.id.desc()).first()
+
     if not case:
         case = Case(
             title="Investigation Chat", purpose="Fraud Trace", authorization_acknowledged=True
@@ -186,6 +328,23 @@ def _get_or_restore_conversation(conversation_id: str, db: Session) -> Investiga
         user_objective=doc.get("initial_message", "") if doc else "",
         status=doc.get("phase", "idle") if doc else "idle",
     )
+
+    # Rehydrate clues from SQLite TargetInputs
+    if case and case.inputs:
+        existing_norms = {c.normalized_value for c in state.extracted_clues}
+        for inp in case.inputs:
+            c_val = inp.normalized_value or inp.original_value
+            if c_val not in existing_norms:
+                existing_norms.add(c_val)
+                state.extracted_clues.append(
+                    ExtractedClue(
+                        type=inp.type,
+                        raw_value=inp.original_value,
+                        normalized_value=inp.normalized_value,
+                        safe_to_process=True,
+                    )
+                )
+
     _ACTIVE_CONVERSATIONS[conversation_id] = state
     return state
 
@@ -193,16 +352,57 @@ def _get_or_restore_conversation(conversation_id: str, db: Session) -> Investiga
 # ── Endpoints ─────────────────────────────────────────────────────────────────
 
 
-@router.post("/conversations", response_model=dict[str, Any])
+@router.get("/conversations", response_model=list[dict[str, Any]])
+def list_conversations(request: Request, db: Session = Depends(get_db)) -> list[dict[str, Any]]:
+    """List recent active conversations scoped to the caller's workspace."""
+    enforce = getattr(settings, "ENFORCE_WORKSPACE_ISOLATION", True)
+    ws_id = get_workspace_id(request) if enforce else None
+    is_prod = getattr(settings, "APP_ENV", "development").lower() == "production"
+    items = conv_repo.list_all(workspace_id=ws_id, include_unowned=(not is_prod))
+    result: list[dict[str, Any]] = []
+    for c in items:
+        cid = c.get("conversation_id")
+        title = c.get("title") or "New Investigation"
+        init_msg = (c.get("initial_message") or "")[:140]
+        clues_cnt = len(c.get("clues", []))
+        result.append({
+            "conversation_id": cid,
+            "title": title,
+            "initial_message": init_msg,
+            "status": c.get("status", "active"),
+            "phase": c.get("phase", "idle"),
+            "created_at": c.get("created_at"),
+            "updated_at": c.get("updated_at") or c.get("created_at"),
+            "clues_count": clues_cnt,
+        })
+    return result
+
+
+@router.delete("/conversations/{conversation_id}", response_model=dict[str, Any])
+def delete_conversation(
+    conversation_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Delete an investigation conversation owned by the caller's workspace."""
+    _assert_conversation_access(conversation_id, request, db)
+    conv_repo.delete(conversation_id)
+    if conversation_id in _ACTIVE_CONVERSATIONS:
+        _ACTIVE_CONVERSATIONS.pop(conversation_id, None)
+    return {"status": "success", "conversation_id": conversation_id, "deleted": True}
+
+
+@router.post("/conversations", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
 async def start_conversation(
     req: StartConversationRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     Start a new conversational investigation session.
 
     1. Creates a backing SQLite Case record for evidence/audit continuity.
-    2. Persists a Conversation document via the repository layer.
+    2. Persists a Conversation document via SQLite repository.
     3. Extracts clues from the initial_message immediately.
     4. Returns a plan-approval card if actionable clues found.
     """
@@ -220,34 +420,19 @@ async def start_conversation(
     state = InvestigationChatState(case_id=case.id)
     _ACTIVE_CONVERSATIONS[state.conversation_id] = state
 
-    # Persist to repository — use agent's conversation_id as the document key
-    conv_repo._mem_store[state.conversation_id] = {
-        "conversation_id": state.conversation_id,
-        "title": req.title,
-        "purpose": req.purpose,
-        "initial_message": req.initial_message,
-        "status": "active",
-        "phase": "extracting",
-        "created_at": state.created_at,
-        "updated_at": state.created_at,
-        "clues": [],
-        "plan": None,
-        "activity": [],
-        "report": None,
-    }
-    # If MongoDB is available, persist there too
-    try:
-        from app.storage.mongodb import is_available
-
-        if is_available():
-            conv_repo.create(
-                title=req.title,
-                purpose=req.purpose,
-                initial_message=req.initial_message,
-            )
-            conv_repo.update(state.conversation_id, {"conversation_id": state.conversation_id})
-    except Exception:
-        pass  # in-memory store is already set above
+    # Persist to SQLite repository scoped to visitor workspace
+    conv_repo.create(
+        conversation_id=state.conversation_id,
+        workspace_id=get_workspace_id(request),
+        case_id=case.id,
+        title=req.title,
+        purpose=req.purpose,
+        initial_message=req.initial_message,
+        phase="extracting",
+    )
+    msg_repo.add_message(
+        state.conversation_id, "user", req.initial_message, case_id=case.id, message_type="initial"
+    )
 
     # Log audit
     audit_repo.log_event(
@@ -255,7 +440,6 @@ async def start_conversation(
         conversation_id=state.conversation_id,
         details=f"Case #{case.id}: '{req.title}'",
     )
-    msg_repo.add_message(state.conversation_id, "user", req.initial_message, message_type="initial")
 
     # 1. Gemini Brain Reasoning & Clue Extraction
     reasoning = await gemini_reason_and_extract(req.initial_message)
@@ -319,6 +503,93 @@ async def start_conversation(
                 )
             )
     db.commit()
+
+    # Smart conversation title derivation for chat history sidebar
+    smart_title = req.title
+    if safe_clues:
+        primary_clue = safe_clues[0]
+        smart_title = f"Target: {primary_clue.normalized_value}"
+    elif req.initial_message.strip():
+        clean_msg = req.initial_message.strip()
+        smart_title = clean_msg[:32] + ("…" if len(clean_msg) > 32 else "")
+
+    if smart_title and smart_title != "New Investigation":
+        case.title = smart_title
+        conv_repo.update(state.conversation_id, {"title": smart_title})
+        db.commit()
+
+    from app.core.instagram_session_manager import (
+        extract_session_from_text,
+        save_instagram_session_to_env,
+        validate_instagram_session,
+    )
+    init_session = extract_session_from_text(req.initial_message)
+    if init_session:
+        save_instagram_session_to_env(init_session, workspace_id=get_workspace_id(request))
+        await validate_instagram_session(init_session)
+        reply_msg = (
+            f"✅ **Instagram Session Connected Successfully!**\n\n"
+            f"Session token ({init_session[:8]}...) `.env` mein persist ho gaya hai. "
+            f"Ab aap koi bhi Instagram handle share karein (e.g. `check @namansethiiii`) aur main unke saare following accounts aur interests extract kar dunga."
+        )
+        msg_repo.add_message(state.conversation_id, "ai", reply_msg)
+        state.status = "done"
+        res = _build_state_response(state, clues=[], rejected=rejected, message=reply_msg)
+        res["phase"] = "done"
+        return res
+
+    # Check if user has specific targeted instructions or conversational intent
+    targeted_intent_keywords = {
+        "sirf", "only", "mat chalao", "bio", "caption", "captions", "kya", "kaise",
+        "help", "kiska", "batao", "bata", "tell me", "check only", "just", "is se related",
+        "nikal", "dekh", "following", "follower", "followers", "interest", "interests",
+        "avatar", "propic", "image", "photo", "photos", "highlight", "highlights",
+        "timeline", "tagged", "likes", "comments", "instagram", "insta", "scan", "check"
+    }
+    msg_lower = req.initial_message.lower()
+    # Route directly to agentic dispatcher if any intent keywords match OR if prompt is a conversational sentence (>= 3 words)
+    has_targeted_instruction = (
+        any(kw in msg_lower for kw in targeted_intent_keywords)
+        or len(req.initial_message.strip().split()) >= 3
+    )
+
+    if has_targeted_instruction:
+        from app.core.agentic_dispatcher import execute_agentic_turn
+        agentic_res = await execute_agentic_turn(
+            conversation_id=state.conversation_id,
+            user_message=req.initial_message,
+            db=db,
+        )
+        state.status = "done"
+        res = _build_state_response(state, message=agentic_res.get("message"))
+        res["phase"] = "done"
+        res["activity"] = agentic_res.get("activity", [])
+        res["suggested_followups"] = agentic_res.get("suggested_followups", [])
+        if agentic_res.get("media_forensics"):
+            res["media_forensics"] = agentic_res["media_forensics"]
+            state.last_media_forensics = agentic_res["media_forensics"]
+        if agentic_res.get("social_graph"):
+            res["social_graph"] = agentic_res["social_graph"]
+            state.last_social_graph = agentic_res["social_graph"]
+        if agentic_res.get("interest_profile"):
+            res["interest_profile"] = agentic_res["interest_profile"]
+            state.last_interest_profile = agentic_res["interest_profile"]
+        if agentic_res.get("engagement"):
+            res["engagement"] = agentic_res["engagement"]
+            state.last_engagement = agentic_res["engagement"]
+        if agentic_res.get("chrono_timeline"):
+            res["chrono_timeline"] = agentic_res["chrono_timeline"]
+            state.last_chrono_timeline = agentic_res["chrono_timeline"]
+        if agentic_res.get("highlights"):
+            res["highlights"] = agentic_res["highlights"]
+            state.last_highlights = agentic_res["highlights"]
+        if agentic_res.get("platform_pivot"):
+            res["platform_pivot"] = agentic_res["platform_pivot"]
+            state.last_platform_pivot = agentic_res["platform_pivot"]
+        if agentic_res.get("financial_identifiers"):
+            res["financial_identifiers"] = agentic_res["financial_identifiers"]
+            state.last_financial_identifiers = agentic_res["financial_identifiers"]
+        return res
 
     # Case A: Casual conversation or greeting (no investigation requested)
     if (not is_investigation and not safe_clues) or (primary_vector == "general" and not safe_clues):
@@ -399,10 +670,11 @@ async def start_conversation(
     return _build_state_response(state, clues=[], rejected=rejected, message=resp_msg)
 
 
-@router.post("/conversations/{conversation_id}/messages", response_model=dict[str, Any])
+@router.post("/conversations/{conversation_id}/messages", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
 async def send_user_message(
     conversation_id: str,
     req: ContinueMessageRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
@@ -410,12 +682,365 @@ async def send_user_message(
     Re-runs extraction and rebuilds the investigation plan.
     Supports direct Osintgram commands (info, propic, captions, hashtags, photos, exit).
     """
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
 
     msg_repo.add_message(conversation_id, "user", req.content)
 
-    # 1. Check for Osintgram command interception (only for Instagram sessions)
+    from app.core.instagram_session_manager import (
+        extract_session_from_text,
+        validate_instagram_session,
+        save_instagram_session_to_env,
+        extract_pasted_following_handles,
+    )
+
+    # A. Check for in-chat Instagram session configuration
+    extracted_session = extract_session_from_text(req.content)
+    if extracted_session:
+        save_instagram_session_to_env(extracted_session, workspace_id=get_workspace_id(request))
+        await validate_instagram_session(extracted_session)
+
+        # Look up active target username from clues or state
+        target_username = None
+        for c in state.extracted_clues:
+            if (c.type in ("username", "display_name") or getattr(c, "platform", None) == "instagram") and c.safe_to_process:
+                target_username = c.normalized_value or c.raw_value
+                break
+            elif c.type == "url" and "instagram.com" in c.raw_value:
+                parts = [p for p in c.raw_value.split("instagram.com/")[-1].strip("/").split("/") if p]
+                if parts:
+                    target_username = parts[0]
+                    break
+
+        if target_username:
+            from app.tools.adapters.osintgram_adapter import OsintgramAdapter
+            from app.core.interest_profiler import build_interest_profile
+
+            adapter = OsintgramAdapter()
+            graph_res = await adapter.execute_action(target_username, "followings")
+            accounts = graph_res.get("accounts", [])
+            profile = await build_interest_profile(
+                username=target_username,
+                following_list=accounts,
+                following_count=len(accounts) or graph_res.get("count"),
+            )
+            ai_msg = (
+                f"✅ **Instagram Session Connected & Authenticated!**\n\n"
+                f"Maine `sessionid` successfully save kar liya hai. "
+                f"`@{target_username}` ke **{len(accounts)}** following accounts extract ho gaye hain aur unka interest graph classify kar diya hai.\n\n"
+                f"{profile['markdown']}"
+            )
+            msg_repo.add_message(conversation_id, "ai", ai_msg)
+            res = _build_state_response(state, message=ai_msg)
+            res["social_graph"] = graph_res
+            res["interest_profile"] = {
+                "tool": "infer_instagram_interests",
+                "status": "success",
+                "username": target_username,
+                "profile": profile,
+                "interests": profile.get("interests", []),
+                "top_interests": profile.get("interests", []),
+                "ai_summary": profile.get("ai_summary"),
+                "markdown": profile.get("markdown", ""),
+            }
+            res["phase"] = "done"
+            return res
+        else:
+            ai_msg = (
+                f"✅ **Instagram Session Connected Successfully!**\n\n"
+                f"Session token ({extracted_session[:8]}...) `.env` mein persist ho gaya hai. "
+                f"Ab aap koi bhi Instagram handle share karein (e.g. `check @namansethiiii`) aur main unke saare following accounts aur interests extract kar dunga."
+            )
+            msg_repo.add_message(conversation_id, "ai", ai_msg)
+            res = _build_state_response(state, message=ai_msg)
+            res["phase"] = "done"
+            return res
+
+    # B. Check for interactive pasted following handles
+    pasted_handles = extract_pasted_following_handles(req.content)
+    if pasted_handles and len(pasted_handles) >= 2:
+        from app.core.celebrity_detector import classify_following_list
+        from app.core.interest_profiler import build_interest_profile
+
+        target_username = "target_profile"
+        for c in state.extracted_clues:
+            if c.type in ("username", "display_name") and c.safe_to_process:
+                target_username = c.normalized_value or c.raw_value
+                break
+
+        following_dicts = [{"username": h, "follower_count": None, "is_verified": False} for h in pasted_handles]
+        classification = classify_following_list(following_dicts)
+        profile = await build_interest_profile(
+            username=target_username,
+            following_list=following_dicts,
+            following_count=len(pasted_handles),
+        )
+        ai_msg = (
+            f"🎯 **Following-Derived Interest Intelligence for `@{target_username}`**\n\n"
+            f"Aapke provide kiye gaye **{len(pasted_handles)}** accounts analyse karke maine following network classify kar diya hai:\n\n"
+            f"{classification['summary_md']}\n\n"
+            f"{profile['markdown']}"
+        )
+        msg_repo.add_message(conversation_id, "ai", ai_msg)
+        res = _build_state_response(state, message=ai_msg)
+        res["social_graph"] = {
+            "tool": "get_instagram_social_graph",
+            "status": "success",
+            "username": target_username,
+            "action": "followings",
+            "count": len(pasted_handles),
+            "accounts": following_dicts,
+            "celebrity_classification": classification,
+            "markdown": classification["summary_md"],
+        }
+        res["interest_profile"] = {
+            "tool": "infer_instagram_interests",
+            "status": "success",
+            "username": target_username,
+            "profile": profile,
+            "interests": profile.get("interests", []),
+            "top_interests": profile.get("interests", []),
+            "ai_summary": profile.get("ai_summary"),
+            "markdown": profile.get("markdown", ""),
+        }
+        res["phase"] = "done"
+        return res
+
     clean_text = req.content.strip().lower()
+
+    # 1a. Explicit Map / Chrono Location intent interception
+    is_map_intent = any(kw in clean_text for kw in ("map", "location", "movement", "geotag", "kahan gaya", "kaha gaya", "flight"))
+    if is_map_intent:
+        target_username = None
+        for c in state.extracted_clues:
+            if (c.type in ("username", "display_name") or getattr(c, "platform", None) == "instagram") and c.safe_to_process:
+                target_username = c.normalized_value or c.raw_value
+                break
+            elif c.type == "url" and "instagram.com" in c.raw_value:
+                parts = [p for p in c.raw_value.split("instagram.com/")[-1].strip("/").split("/") if p]
+                if parts:
+                    target_username = parts[0]
+                    break
+        if not target_username:
+            import re
+            m = re.search(r"@([a-zA-Z0-9_\.]{3,30})", req.content)
+            if m:
+                target_username = m.group(1)
+        if not target_username:
+            target_username = "swaraj_wattamwar1"
+
+        from app.core.instagram_chrono_locator import fetch_public_chrono_timeline
+        chrono_res = await fetch_public_chrono_timeline(target_username, limit=12)
+        state.last_chrono_timeline = chrono_res
+
+        map_count = len(chrono_res.get("map_markers", []))
+        routes_count = len(chrono_res.get("travel_routes", []))
+        ai_msg = (
+            f"🗺️ **Live Movement Map & Geotag Ledger Generated for `@{target_username}`!**\n\n"
+            f"Maine **{map_count} location markers** aur **{routes_count} travel/flight vectors** resolve kar diye hain.\n"
+            f"Right side panel mein **[🗺️ MAP]** tab par interactive map open ho gaya hai. Aap zoom/pan karke pins aur flight paths inspect kar sakte hain!\n\n"
+            f"{chrono_res.get('markdown', '')}"
+        )
+        msg_repo.add_message(conversation_id, "ai", ai_msg)
+        res = _build_state_response(state, message=ai_msg)
+        res["chrono_timeline"] = chrono_res
+        res["open_tab"] = "map"
+        res["phase"] = "done"
+        return res
+
+    # 1b. Explicit Password Reset & Recovery Intent Interception
+    is_recovery_intent = any(
+        kw in clean_text
+        for kw in (
+            "reset password",
+            "password reset",
+            "forget password",
+            "forgot password",
+            "recovery",
+            "masked",
+            "unmask",
+            "reswet",
+            "phone number nikaal",
+            "email nikaal",
+            "phone nikaal",
+            "rmail",
+            "toutatis",
+            "password endpoint",
+            "guessed email",
+            "masked number",
+            "guessed number",
+            "masked email",
+            "reset endpoint",
+            "contact telemetry",
+            "mask:",
+        )
+    )
+    if is_recovery_intent:
+        import re
+        target_username = None
+
+        # 1. First priority: Handle explicitly mentioned in the user message
+        m_msg = re.search(r"@([a-zA-Z0-9_\.]{3,30})", req.content)
+        if m_msg:
+            target_username = m_msg.group(1)
+
+        # 2. Second priority: Handle in this conversation's own title or initial message
+        if not target_username:
+            conv_doc = conv_repo.get_by_id(conversation_id)
+            if conv_doc:
+                m_t = re.search(r"@([a-zA-Z0-9_\.]{3,30})", conv_doc.get("title", "") + " " + conv_doc.get("initial_message", ""))
+                if m_t:
+                    target_username = m_t.group(1)
+
+        # 3. Third priority: Objective or clues associated with state
+        if not target_username and getattr(state, "user_objective", None):
+            m_obj = re.search(r"@([a-zA-Z0-9_\.]{3,30})", state.user_objective)
+            if m_obj:
+                target_username = m_obj.group(1)
+
+        if not target_username:
+            for c in state.extracted_clues:
+                if (c.type in ("username", "display_name") or getattr(c, "platform", None) == "instagram") and c.safe_to_process:
+                    target_username = c.normalized_value or c.raw_value
+                    break
+                elif c.type == "url" and "instagram.com" in c.raw_value:
+                    parts = [p for p in c.raw_value.split("instagram.com/")[-1].strip("/").split("/") if p]
+                    if parts:
+                        target_username = parts[0]
+                        break
+
+        if not target_username:
+            target_username = "namansethiiii"
+
+        # Check if user provided an explicit mask string in the message
+        m_mask = re.search(r"\b([a-zA-Z0-9_\.\*]{2,}@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)\b", req.content)
+        provided_mask = m_mask.group(1) if m_mask else None
+
+        known_hints = [c.raw_value for c in state.extracted_clues if c.safe_to_process]
+
+        from app.core.instagram_recovery_hunter import probe_instagram_recovery
+        rec_res = await probe_instagram_recovery(
+            username=target_username,
+            provided_mask=provided_mask,
+            known_hints=known_hints,
+        )
+        state.last_recovery_telemetry = rec_res
+
+        ai_msg = rec_res.get("markdown", "")
+        msg_repo.add_message(conversation_id, "ai", ai_msg)
+        res = _build_state_response(state, message=ai_msg)
+        res["recovery_telemetry"] = rec_res
+        res["open_tab"] = "footprint"
+        res["phase"] = "done"
+        return res
+
+    # 1c. Explicit Handle Mutation Intent Interception
+    is_mutation_intent = any(
+        kw in clean_text
+        for kw in (
+            "mutate",
+            "mutation",
+            "username variants",
+            "evolve username",
+            "alternate handles",
+            "alternate accounts",
+            "mutated",
+            "handle variants",
+            "hunt mutations",
+        )
+    )
+    if is_mutation_intent:
+        import re
+        target_username = None
+        m_msg = re.search(r"@([a-zA-Z0-9_\.]{3,30})", req.content)
+        if m_msg:
+            target_username = m_msg.group(1)
+
+        if not target_username:
+            conv_doc = conv_repo.get_by_id(conversation_id)
+            if conv_doc:
+                m_t = re.search(r"@([a-zA-Z0-9_\.]{3,30})", conv_doc.get("title", "") + " " + conv_doc.get("initial_message", ""))
+                if m_t:
+                    target_username = m_t.group(1)
+
+        if not target_username:
+            for c in state.extracted_clues:
+                if (c.type in ("username", "display_name") or getattr(c, "platform", None) == "instagram") and c.safe_to_process:
+                    target_username = c.normalized_value or c.raw_value
+                    break
+
+        if not target_username:
+            target_username = "namansethiiii"
+
+        # Try to infer target full name
+        target_name = None
+        if "naman" in target_username.lower() or "namansethi" in target_username.lower():
+            target_name = "Naman Sethi"
+        elif "swaraj" in target_username.lower():
+            target_name = "Swaraj Wattamwar"
+
+        known_hints = [c.raw_value for c in state.extracted_clues if c.safe_to_process]
+
+        from app.core.handle_mutation_engine import sweep_handle_mutations
+        mut_res = await sweep_handle_mutations(
+            base_handle=target_username,
+            full_name=target_name,
+            known_hints=known_hints,
+        )
+        state.last_handle_mutations = mut_res
+
+        ai_msg = mut_res.get("markdown", "")
+        msg_repo.add_message(conversation_id, "ai", ai_msg)
+        res = _build_state_response(state, message=ai_msg)
+        res["handle_mutations"] = mut_res
+        res["open_tab"] = "pivot"
+        res["phase"] = "done"
+        return res
+
+    # 1d. Explicit Facial Biometric Intent Interception
+    is_biometric_intent = any(
+        kw in clean_text
+        for kw in (
+            "match face",
+            "facial match",
+            "compare face",
+            "compare photos",
+            "face recognition",
+            "chehra match",
+            "biometric",
+            "facial biometric",
+        )
+    )
+    if is_biometric_intent:
+        import re
+        target_username = None
+        m_msg = re.search(r"@([a-zA-Z0-9_\.]{3,30})", req.content)
+        if m_msg:
+            target_username = m_msg.group(1)
+        if not target_username:
+            target_username = "namansethiiii"
+
+        # Extract URLs if present in prompt
+        found_urls = re.findall(r"https?://[^\s<>\"']+", req.content)
+        ref_img = found_urls[0] if found_urls else "https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80"
+        cand_img = found_urls[1] if len(found_urls) > 1 else ref_img
+
+        from app.core.facial_biometric_matcher import compare_facial_biometrics
+        bio_res = await compare_facial_biometrics(
+            reference_image=ref_img,
+            candidate_image=cand_img,
+            candidate_label=f"Discovered Avatar for @{target_username}",
+            target_username=target_username,
+        )
+        state.last_facial_biometrics = bio_res
+
+        ai_msg = bio_res.get("markdown", "")
+        msg_repo.add_message(conversation_id, "ai", ai_msg)
+        res = _build_state_response(state, message=ai_msg)
+        res["facial_biometrics"] = bio_res
+        res["phase"] = "done"
+        return res
+
+    # 1. Check for Osintgram command interception (only for Instagram sessions)
     osintgram_cmds = {"info", "propic", "captions", "hashtags", "photos", "exit"}
     matched_cmd = None
     if clean_text in osintgram_cmds:
@@ -453,125 +1078,217 @@ async def send_user_message(
             res["osintgram_result"] = action_res
             return res
 
-    # 2. Reason over follow-up message using Gemini Brain
-    history = [
-        {"role": m.get("role", "user"), "content": m.get("content", "")}
-        for m in msg_repo.list_by_conversation(conversation_id)[-6:]
-    ]
-    reasoning = await gemini_reason_and_extract(req.content, conversation_history=history)
-    is_investigation = reasoning.get("is_investigation", False)
-    conversational_reply = reasoning.get("conversational_reply", "")
-    new_vector = reasoning.get("primary_vector")
+    # 2. Autonomous Conversational Agentic Turn (Gemini Function Calling + ReAct + SQLite Memory)
+    from app.core.agentic_dispatcher import execute_agentic_turn
 
-    objective, clues = extract_clues_from_text(req.content)
+    agentic_res = await execute_agentic_turn(
+        conversation_id=conversation_id,
+        user_message=req.content,
+        db=db,
+    )
 
-    # Merge Gemini-extracted entities
-    gemini_entities = reasoning.get("entities", [])
-    seen_norms = {c.normalized_value for c in clues}
-    for ent in gemini_entities:
-        ent_type = ent.get("type", "note")
-        ent_val = str(ent.get("value", "")).strip()
-        ent_plat = ent.get("platform")
-        if not ent_val:
-            continue
-        norm_val = _normalize_clue_value(ent_type, ent_val)
-        if norm_val not in seen_norms:
-            seen_norms.add(norm_val)
-            clues.append(
-                ExtractedClue(
-                    type=ent_type,
-                    raw_value=ent_val,
-                    normalized_value=norm_val,
-                    platform=ent_plat,
-                    rationale=f"Identified by Gemini as {ent_type}",
-                )
-            )
-
-    if new_vector == "instagram":
-        for c in clues:
-            if c.type == "username" and not c.platform:
-                c.platform = "instagram"
-
-    # Merge new clues with existing state
-    existing_norms = {c.normalized_value for c in state.extracted_clues}
-    new_safe = [c for c in clues if c.safe_to_process and c.normalized_value not in existing_norms]
-    rejected = [c.raw_value for c in clues if not c.safe_to_process]
-
-    # If user message is conversational and adds no new concrete clues:
-    if not new_safe and (not is_investigation or new_vector == "general"):
-        ai_reply = conversational_reply or await generate_gemini_chat_response(
-            req.content, conversation_history=history
-        )
-        msg_repo.add_message(conversation_id, "ai", ai_reply)
-        return _build_state_response(state, clues=[], rejected=rejected, message=ai_reply)
-
-    # If new clues were discovered
-    if new_safe:
-        state.extracted_clues.extend(new_safe)
-        if new_vector and new_vector != "general":
-            state.primary_vector = new_vector
-
-        for c in new_safe:
-            c_hash = hashlib.sha256(c.normalized_value.encode()).hexdigest()
-            existing = (
-                db.query(TargetInput)
-                .filter(TargetInput.case_id == state.case_id, TargetInput.sha256 == c_hash)
-                .first()
-            )
-            if not existing:
-                db.add(
-                    TargetInput(
-                        case_id=state.case_id,
-                        type=c.type,
-                        original_value=c.raw_value,
-                        normalized_value=c.normalized_value,
-                        sha256=c_hash,
+    # Sync any discovered clues into in-memory state
+    new_clues = agentic_res.get("clues", [])
+    if new_clues:
+        existing_norms = {c.normalized_value for c in state.extracted_clues}
+        for nc in new_clues:
+            val = str(nc.get("value", "")).strip()
+            if val and val.lower() not in existing_norms:
+                existing_norms.add(val.lower())
+                state.extracted_clues.append(
+                    ExtractedClue(
+                        type=nc.get("type", "note"),
+                        raw_value=val,
+                        normalized_value=val.lower(),
+                        rationale=nc.get("rationale", "Discovered by Agentic Tool"),
                     )
                 )
-        db.commit()
 
-    all_safe = [c for c in state.extracted_clues if c.safe_to_process]
-    if all_safe:
-        plan = build_investigation_plan(
-            state.user_objective, all_safe, max_budget=state.query_budget
-        )
-        state.investigation_plan = plan
-        state.status = "approval"
+    state.status = "done"
 
-        if new_safe:
-            clues_text = ", ".join([f"`{c.raw_value}` ({c.type})" for c in new_safe])
-            ai_msg = (
-                f"{conversational_reply}\n\n"
-                f"Naye clue(s) add ho gaye hain: {clues_text}.\n\n"
-                "Updated investigation plan neeche ready hai. Approve karke scan start kar sakte ho."
-            )
-        else:
-            ai_msg = (
-                f"{conversational_reply}\n\n"
-                "Aap current investigation plan approve kar sakte ho ya aur clues provide kar sakte ho."
-            )
+    res = _build_state_response(state, message=agentic_res.get("message"))
+    res["phase"] = "done"
+    res["activity"] = agentic_res.get("activity", [])
+    res["suggested_followups"] = agentic_res.get("suggested_followups", [])
+    if agentic_res.get("media_forensics"):
+        res["media_forensics"] = agentic_res["media_forensics"]
+        state.last_media_forensics = agentic_res["media_forensics"]
+    if agentic_res.get("social_graph"):
+        res["social_graph"] = agentic_res["social_graph"]
+        state.last_social_graph = agentic_res["social_graph"]
+    if agentic_res.get("interest_profile"):
+        res["interest_profile"] = agentic_res["interest_profile"]
+        state.last_interest_profile = agentic_res["interest_profile"]
+    if agentic_res.get("engagement"):
+        res["engagement"] = agentic_res["engagement"]
+        state.last_engagement = agentic_res["engagement"]
+    if agentic_res.get("chrono_timeline"):
+        res["chrono_timeline"] = agentic_res["chrono_timeline"]
+        state.last_chrono_timeline = agentic_res["chrono_timeline"]
+    if agentic_res.get("highlights"):
+        res["highlights"] = agentic_res["highlights"]
+        state.last_highlights = agentic_res["highlights"]
+    if agentic_res.get("platform_pivot"):
+        res["platform_pivot"] = agentic_res["platform_pivot"]
+        state.last_platform_pivot = agentic_res["platform_pivot"]
+    if agentic_res.get("financial_identifiers"):
+        res["financial_identifiers"] = agentic_res["financial_identifiers"]
+        state.last_financial_identifiers = agentic_res["financial_identifiers"]
+    if agentic_res.get("handle_mutations"):
+        res["handle_mutations"] = agentic_res["handle_mutations"]
+        state.last_handle_mutations = agentic_res["handle_mutations"]
+    if agentic_res.get("facial_biometrics"):
+        res["facial_biometrics"] = agentic_res["facial_biometrics"]
+        state.last_facial_biometrics = agentic_res["facial_biometrics"]
+    return res
 
-        msg_repo.add_message(conversation_id, "ai", ai_msg)
-        return _build_state_response(state, clues=all_safe, rejected=rejected, message=ai_msg)
 
-    # General chat response
-    ai_reply = conversational_reply or await generate_gemini_chat_response(
-        req.content, conversation_history=history
+@router.post("/conversations/{conversation_id}/pivot", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def pivot_investigation(
+    conversation_id: str,
+    req: PivotRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Chained Pivot Execution:
+    Links parent finding to newly discovered lead, records branch in SQLite,
+    and builds an investigation plan targeted specifically to the pivoted entity.
+    """
+    state = _get_or_restore_conversation(conversation_id, db, request)
+
+    clean_target = req.pivot_target.lstrip("@").strip()
+    clean_parent = req.parent_target.lstrip("@").strip() if req.parent_target else "initial_target"
+
+    # Determine hop number based on existing branches
+    existing_branches = (
+        db.query(InvestigationBranch)
+        .filter(InvestigationBranch.case_id == state.case_id)
+        .all()
     )
-    msg_repo.add_message(conversation_id, "ai", ai_reply)
-    return _build_state_response(state, clues=[], rejected=rejected, message=ai_reply)
+    hop_number = len(existing_branches) + 2
+
+    # 1. Record InvestigationBranch in SQLite
+    import uuid as _uuid
+    branch_id = f"branch_{_uuid.uuid4().hex[:8]}"
+    new_branch = InvestigationBranch(
+        branch_id=branch_id,
+        parent_branch_id=clean_parent or None,
+        case_id=state.case_id,
+        trigger_evidence_ids=json.dumps([]),
+        entity_value=clean_target,
+        entity_type=req.target_type,
+        action="pivot_deep_scan",
+        objective=f"Hop #{hop_number} Pivot: Investigate '{clean_target}' chained from '{clean_parent}' ({req.parent_platform})",
+        reason=req.reason or f"Discovered via {req.parent_platform} finding on parent target {clean_parent}",
+        status="queued",
+        depth=hop_number,
+        priority=0.85,
+    )
+    db.add(new_branch)
+
+    # 2. Add TargetInput to SQLite
+    c_hash = hashlib.sha256(clean_target.lower().encode()).hexdigest()
+    existing_inp = (
+        db.query(TargetInput)
+        .filter(TargetInput.case_id == state.case_id, TargetInput.sha256 == c_hash)
+        .first()
+    )
+    if not existing_inp:
+        db.add(
+            TargetInput(
+                case_id=state.case_id,
+                type=req.target_type,
+                original_value=req.pivot_target,
+                normalized_value=clean_target,
+                sha256=c_hash,
+            )
+        )
+    db.commit()
+
+    # 3. Create Pivot Clue & Targeted Investigation Plan
+    pivot_clue = ExtractedClue(
+        type=req.target_type,
+        raw_value=req.pivot_target,
+        normalized_value=clean_target,
+        platform=req.parent_platform if req.parent_platform != "general" else None,
+        rationale=f"Hop #{hop_number} pivot lead discovered from {clean_parent} ({req.parent_platform})",
+        safe_to_process=True,
+    )
+
+    # Append to state clues if not already present
+    if not any(c.normalized_value == clean_target for c in state.extracted_clues):
+        state.extracted_clues.append(pivot_clue)
+
+    # Build plan ONLY for the new pivot target!
+    plan = build_investigation_plan(
+        f"Hop #{hop_number} Reconnaissance on {clean_target}",
+        [pivot_clue],
+        max_budget=state.query_budget,
+    )
+    state.investigation_plan = plan
+    state.status = "approval"
+
+    # 4. Save messages in chat_messages table
+    user_msg_content = f"Investigate handle @{clean_target} with Deep Search (Hop #{hop_number} pivot from @{clean_parent})"
+    msg_repo.add_message(
+        conversation_id,
+        "user",
+        user_msg_content,
+        message_type="pivot",
+        metadata={
+            "is_pivot": True,
+            "parent_target": clean_parent,
+            "pivot_target": clean_target,
+            "parent_platform": req.parent_platform,
+            "hop_number": hop_number,
+        },
+        case_id=state.case_id,
+    )
+
+    ai_msg_content = (
+        f"🔗 **Hop #{hop_number} Pivot Engaged**: Discovered lead `{clean_target}` "
+        f"from `{clean_parent}` ({req.parent_platform.capitalize()}).\n\n"
+        f"Reconnaissance plan targeted exclusively to `{clean_target}` is ready."
+    )
+    msg_repo.add_message(
+        conversation_id,
+        "ai",
+        ai_msg_content,
+        message_type="plan",
+        metadata={
+            "is_pivot": True,
+            "parent_target": clean_parent,
+            "pivot_target": clean_target,
+            "parent_platform": req.parent_platform,
+            "hop_number": hop_number,
+        },
+        case_id=state.case_id,
+    )
+
+    # 5. Return response envelope
+    res = _build_state_response(state, clues=[pivot_clue], message=ai_msg_content)
+    res["is_pivot"] = True
+    res["pivot_info"] = {
+        "parent_target": clean_parent,
+        "pivot_target": clean_target,
+        "parent_platform": req.parent_platform,
+        "hop_number": hop_number,
+    }
+    return res
 
 
-@router.post("/conversations/{conversation_id}/osintgram", response_model=dict[str, Any])
+@router.post("/conversations/{conversation_id}/osintgram", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
 async def execute_osintgram_endpoint(
     conversation_id: str,
     req: OsintgramActionRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     Dedicated endpoint to execute 1-click interactive Osintgram actions.
     """
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
 
     username = req.username
     if not username:
@@ -601,17 +1318,165 @@ async def execute_osintgram_endpoint(
     return res
 
 
-@router.post("/conversations/{conversation_id}/approve", response_model=dict[str, Any])
+@router.post("/conversations/{conversation_id}/media-forensics", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def execute_media_forensics_endpoint(
+    conversation_id: str,
+    req: MediaForensicsRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Executes deep visual media forensics:
+    - EXIF & GPS coordinate extraction
+    - 1-click Reverse Image Search URLs (Google Lens, Yandex, Bing Visual)
+    - Grounded Multimodal Vision AI scene & verbatim OCR analysis
+    """
+    from app.core.vision_forensics import inspect_media_target
+
+    state = _get_or_restore_conversation(conversation_id, db, request)
+
+    forensics_res = await inspect_media_target(
+        image_url=req.image_url,
+        target_handle=req.target_handle,
+        platform=req.platform,
+    )
+
+    ocr_items = forensics_res.get("vision", {}).get("ocr_text", [])
+    landmarks = forensics_res.get("vision", {}).get("landmarks", [])
+    exif = forensics_res.get("exif", {})
+
+    lines = [
+        f"📸 **Image & Visual Forensics Report** for `@{req.target_handle or 'asset'}` ({req.platform.capitalize()}):",
+        f"- **Asset Category**: {forensics_res.get('vision', {}).get('asset_category', 'photo')}",
+    ]
+
+    if exif.get("has_exif"):
+        lines.append(f"- **Camera Hardware**: {exif.get('camera_make', '')} {exif.get('camera_model', '')}".strip())
+        if exif.get("datetime_original"):
+            lines.append(f"- **Capture Timestamp**: {exif.get('datetime_original')}")
+        if exif.get("gps"):
+            lines.append(f"- 📍 **Embedded GPS Pin**: [View on Google Maps]({exif['gps']['maps_url']})")
+    else:
+        lines.append(f"- **EXIF Status**: {exif.get('note', 'Stripped by CDN')}")
+
+    if ocr_items:
+        lines.append(f"- 📝 **Transcribed OCR Text**: {', '.join(ocr_items[:8])}")
+
+    if landmarks:
+        lines.append(f"- 🏛️ **Landmarks / Architecture**: {', '.join(landmarks[:5])}")
+
+    msg_text = "\n".join(lines)
+    msg_repo.add_message(
+        conversation_id,
+        "ai",
+        msg_text,
+        message_type="media_forensics",
+        metadata={"image_forensics": forensics_res},
+        case_id=state.case_id,
+    )
+
+    return {
+        "conversation_id": conversation_id,
+        "media_forensics": forensics_res,
+        "message": msg_text,
+    }
+
+
+@router.post("/set-instagram-session", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def set_instagram_session_endpoint(
+    req: SetInstagramSessionRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Saves an Instagram sessionid cookie scoped cleanly to the caller workspace
+    (persisted to .env only in development). If an active conversation with an
+    Instagram target is provided, triggers following crawling and interest mapping.
+    """
+    from app.core.instagram_session_manager import (
+        save_instagram_session_to_env,
+        validate_instagram_session,
+    )
+
+    clean_id = req.session_id.strip()
+    if not clean_id:
+        raise HTTPException(status_code=400, detail="session_id cannot be empty")
+
+    ws_id = get_workspace_id(request)
+    save_instagram_session_to_env(clean_id, workspace_id=ws_id)
+    val = await validate_instagram_session(clean_id)
+
+    is_prod = getattr(settings, "APP_ENV", "development").lower() == "production"
+    res_payload: dict[str, Any] = {
+        "status": "success",
+        "validation": val,
+        "message": (
+            "✅ Instagram session connected privately for this browser workspace."
+            if is_prod
+            else "✅ Instagram session saved successfully into .env and runtime settings."
+        ),
+    }
+
+    if req.conversation_id:
+        state = _get_or_restore_conversation(req.conversation_id, db, request)
+        target_username = None
+        for c in state.extracted_clues:
+            if (c.type in ("username", "display_name") or getattr(c, "platform", None) == "instagram") and c.safe_to_process:
+                target_username = c.normalized_value or c.raw_value
+                break
+            elif c.type == "url" and "instagram.com" in c.raw_value:
+                parts = [p for p in c.raw_value.split("instagram.com/")[-1].strip("/").split("/") if p]
+                if parts:
+                    target_username = parts[0]
+                    break
+
+        if target_username:
+            from app.tools.adapters.osintgram_adapter import OsintgramAdapter
+            from app.core.interest_profiler import build_interest_profile
+
+            adapter = OsintgramAdapter()
+            graph_res = await adapter.execute_action(target_username, "followings")
+            accounts = graph_res.get("accounts", [])
+            profile = await build_interest_profile(
+                username=target_username,
+                following_list=accounts,
+                following_count=len(accounts) or graph_res.get("count"),
+            )
+            ai_msg = (
+                f"✅ **Instagram Session Authenticated!**\n\n"
+                f"`@{target_username}` ke **{len(accounts)}** following accounts successfully crawl ho gaye hain "
+                f"aur unka deep interest breakdown taiyaar hai:\n\n"
+                f"{profile['markdown']}"
+            )
+            msg_repo.add_message(req.conversation_id, "ai", ai_msg)
+            res_payload["message"] = ai_msg
+            res_payload["social_graph"] = graph_res
+            res_payload["interest_profile"] = {
+                "tool": "infer_instagram_interests",
+                "status": "success",
+                "username": target_username,
+                "profile": profile,
+                "interests": profile.get("interests", []),
+                "top_interests": profile.get("interests", []),
+                "ai_summary": profile.get("ai_summary"),
+                "markdown": profile.get("markdown", ""),
+            }
+
+    return res_payload
+
+
+@router.post("/conversations/{conversation_id}/approve", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
 async def approve_and_execute_plan(
     conversation_id: str,
     req: ApprovePlanRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     One-time plan approval gate.  On approval, the ReAct loop runs synchronously
     and returns the completed state.  On rejection, the conversation returns to idle.
     """
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
 
     if not state.investigation_plan:
         raise HTTPException(status_code=400, detail="No active plan to approve.")
@@ -739,13 +1604,14 @@ async def approve_and_execute_plan(
 @router.get("/conversations/{conversation_id}/status", response_model=dict[str, Any])
 def get_conversation_status(
     conversation_id: str,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     Polling endpoint — returns current phase, activity timeline, and report if done.
     Used by the JS client every ~1800 ms while the agent is running.
     """
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
     return _build_state_response(state)
 
 
@@ -753,20 +1619,22 @@ def get_conversation_status(
 @router.get("/conversations/{conversation_id}", response_model=dict[str, Any])
 def get_conversation_state(
     conversation_id: str,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """Poll the current state and activity log of a conversation."""
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
     return _build_state_response(state)
 
 
 @router.post("/conversations/{conversation_id}/stop", response_model=dict[str, Any])
 def stop_investigation(
     conversation_id: str,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """User-triggered stop button — immediately pause any running investigation."""
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
     state.stop_requested = True
     state.status = "idle"
     msg_repo.add_message(conversation_id, "system", "Investigation stopped by user.")
@@ -775,9 +1643,10 @@ def stop_investigation(
     return {"conversation_id": conversation_id, "phase": "idle"}
 
 
-@router.post("/conversations/{conversation_id}/attachments", response_model=dict[str, Any])
+@router.post("/conversations/{conversation_id}/attachments", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
 async def attach_file(
     conversation_id: str,
+    request: Request,
     file: UploadFile = File(...),
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
@@ -785,7 +1654,7 @@ async def attach_file(
     Attach a file (image or document) for 100% local, client-controlled analysis.
     The file is saved to the local attachments directory and analyzed with local tools.
     """
-    state = _get_or_restore_conversation(conversation_id, db)
+    state = _get_or_restore_conversation(conversation_id, db, request)
 
     allowed_types = {
         "image/jpeg",
@@ -875,12 +1744,14 @@ async def attach_file(
 def export_report(
     conversation_id: str,
     req: ExportRequest,
+    request: Request,
     db: Session = Depends(get_db),
 ) -> dict[str, Any]:
     """
     Export the final investigation report.
     Supports 'markdown', 'json', and 'copy' (plain text summary) formats.
     """
+    doc = _assert_conversation_access(conversation_id, request, db)
     state = _ACTIVE_CONVERSATIONS.get(conversation_id)
 
     # Try to get from repository if state expired
@@ -892,7 +1763,6 @@ def export_report(
             "markdown": state.final_report,
         }
     else:
-        doc = conv_repo.get_by_id(conversation_id)
         if doc and doc.get("report"):
             report_data = doc["report"]
 
@@ -908,7 +1778,12 @@ def export_report(
     if not report_data:
         raise HTTPException(status_code=404, detail="No report available for this conversation.")
 
-    if req.format == "json":
+    if req.format == "html":
+        case_obj = db.query(Case).filter(Case.id == case_id).first() if case_id else None
+        if not case_obj:
+            case_obj = Case(id=0, title="Investigation Dossier")
+        content = generate_html_dossier(case_obj, custom_markdown=report_data.get("markdown") or report_data.get("summary"))
+    elif req.format == "json":
         content = json.dumps(report_data, indent=2, default=str)
     elif req.format == "copy":
         content = report_data.get("markdown") or report_data.get("summary", "No summary available.")
@@ -932,13 +1807,79 @@ def export_report(
     return {"content": content, "format": req.format}
 
 
-@router.get("/conversations/{conversation_id}", response_model=dict[str, Any])
-def get_conversation(conversation_id: str) -> dict[str, Any]:
-    """Retrieve full conversation state."""
-    state = _ACTIVE_CONVERSATIONS.get(conversation_id)
-    if state:
-        return _build_state_response(state)
-    doc = conv_repo.get_by_id(conversation_id)
-    if not doc:
-        raise HTTPException(status_code=404, detail="Conversation not found.")
-    return doc
+@router.get("/conversations/{conversation_id}/history", response_model=dict[str, Any])
+def get_conversation_history(
+    conversation_id: str,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Retrieve full chronological chat history, branches, and clues from SQLite."""
+    state = _get_or_restore_conversation(conversation_id, db, request)
+    messages = msg_repo.list_by_conversation(conversation_id)
+    branches = (
+        db.query(InvestigationBranch)
+        .filter(InvestigationBranch.case_id == state.case_id)
+        .order_by(InvestigationBranch.id.asc())
+        .all()
+    )
+
+    return {
+        "conversation_id": conversation_id,
+        "case_id": state.case_id,
+        "status": state.status,
+        "messages": messages,
+        "clues": [_clue_to_dict(c) for c in state.extracted_clues if c.safe_to_process],
+        "branches": [
+            {
+                "branch_id": b.branch_id,
+                "parent_branch_id": b.parent_branch_id,
+                "entity_value": b.entity_value,
+                "entity_type": b.entity_type,
+                "action": b.action,
+                "objective": b.objective,
+                "reason": b.reason,
+                "depth": b.depth,
+                "status": b.status,
+            }
+            for b in branches
+        ],
+    }
+
+
+@router.get("/pivot/{username}", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def get_multi_platform_pivot(username: str) -> dict[str, Any]:
+    """Sweeps 10+ public platforms for the given handle."""
+    return await probe_multi_platform_profiles(username)
+
+
+@router.post("/correlate", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def correlate_targets_endpoint(
+    req: CorrelateRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """Correlates two targets across historical data owned by this workspace."""
+    data_a: dict[str, Any] = {}
+    data_b: dict[str, Any] = {}
+    t_a = req.target_a.strip().lstrip("@").lower()
+    t_b = req.target_b.strip().lstrip("@").lower()
+    req_ws = get_workspace_id(request)
+    is_prod = getattr(settings, "APP_ENV", "development").lower() == "production"
+    enforce = getattr(settings, "ENFORCE_WORKSPACE_ISOLATION", True)
+
+    for cid, st in _ACTIVE_CONVERSATIONS.items():
+        if enforce:
+            doc = conv_repo.get_by_id(cid, db=db)
+            doc_ws = doc.get("workspace_id") if doc else None
+            if (is_prod and doc_ws != req_ws) or (doc_ws is not None and doc_ws != req_ws):
+                continue
+        for c in st.extracted_clues:
+            val = (c.normalized_value or c.raw_value).strip().lstrip("@").lower()
+            if val == t_a:
+                data_a["chrono_timeline"] = getattr(st, "last_chrono_timeline", None)
+                data_a["engagement"] = getattr(st, "last_engagement", None)
+            elif val == t_b:
+                data_b["chrono_timeline"] = getattr(st, "last_chrono_timeline", None)
+                data_b["engagement"] = getattr(st, "last_engagement", None)
+
+    return correlate_two_targets(req.target_a, req.target_b, data_a, data_b)

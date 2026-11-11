@@ -284,7 +284,13 @@ class DorkExecutorAdapter(OSINTToolProvider):
             return found_items
 
         loop = asyncio.get_running_loop()
-        raw_results = await loop.run_in_executor(None, _run_ddgs_sync)
+        try:
+            raw_results = await asyncio.wait_for(
+                loop.run_in_executor(None, _run_ddgs_sync),
+                timeout=9.0,
+            )
+        except asyncio.TimeoutError:
+            raw_results = []
 
         if not raw_results:
             return OSINTToolOutput(
@@ -299,14 +305,19 @@ class DorkExecutorAdapter(OSINTToolProvider):
 
         evidence_items: list[OSINTEvidenceData] = []
 
-        # Perform live web scraping on top candidate pages
+        # Perform concurrent live web scraping on top candidate pages
         async with httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"},
             follow_redirects=True,
         ) as scraper_client:
-            for idx, res in enumerate(raw_results[:_MAX_SCRAPE_PAGES]):
+            top_results = raw_results[:_MAX_SCRAPE_PAGES]
+            scraped_list = await asyncio.gather(
+                *(_scrape_page_intelligence(res["url"], scraper_client) for res in top_results),
+                return_exceptions=True,
+            )
+            for res, scraped_res in zip(top_results, scraped_list):
                 url = res["url"]
-                scraped_data = await _scrape_page_intelligence(url, scraper_client)
+                scraped_data = scraped_res if isinstance(scraped_res, dict) else {}
 
                 extracted_notes = []
                 if scraped_data.get("bio"):

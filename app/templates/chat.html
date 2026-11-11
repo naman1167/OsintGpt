@@ -7,8 +7,10 @@
   <meta name="description" content="OsintGpt: AI-powered public-source OSINT investigation assistant. Submit clues in natural language and receive evidence-backed reports.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/static/css/chat.css?v=3.7">
+  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+  <link rel="stylesheet" href="/static/css/chat.css?v=5.4">
+  <link rel="stylesheet" href="/static/css/redesign.css?v=5.4">
   <script>
     (function() {
       const savedTheme = localStorage.getItem("og_theme");
@@ -24,13 +26,18 @@
 
   <!-- ── Header ─────────────────────────────────────────── -->
   <header class="app-header" role="banner">
-    <a href="/chat" class="app-header-logo" aria-label="OsintGpt Home">
-      <div class="logo-icon" aria-hidden="true">OG</div>
-      <div>
-        <div class="logo-wordmark">OsintGpt</div>
-        <div class="logo-tagline">AI OSINT ENGINE</div>
-      </div>
-    </a>
+    <div style="display:flex;align-items:center;gap:0.65rem;">
+      <button class="btn-icon sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Investigation History" onclick="toggleSidebar()" aria-label="Toggle Investigation History">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
+      </button>
+      <a href="/chat" class="app-header-logo" aria-label="OsintGpt Home">
+        <div class="logo-icon" aria-hidden="true">OG</div>
+        <div>
+          <div class="logo-wordmark">OsintGpt</div>
+          <div class="logo-tagline">Intelligence Engine</div>
+        </div>
+      </a>
+    </div>
 
     <!-- Status indicator -->
     <div class="header-status" role="status" aria-live="polite">
@@ -38,28 +45,67 @@
       <span id="header-status-label">READY</span>
     </div>
 
-    <!-- Header actions -->
+    <!-- Streamlined Header Actions -->
     <div class="header-actions">
+      <button class="btn-icon btn-export-dossier" id="export-dossier-btn" title="Export Intelligence Dossier" onclick="switchIntelTab('export'); toggleReconHub(true);" aria-label="Export Intelligence Dossier">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>Dossier</span>
+      </button>
+      <button class="btn-ig-session-pill" id="ig-session-btn" title="Connect Instagram Session Cookie" onclick="openInstagramSessionModal()" aria-label="Connect Instagram Session">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+        <span>Session</span>
+      </button>
       <button class="btn-icon hub-toggle-btn" id="hub-toggle-btn" title="Toggle Intel Hub" onclick="toggleReconHub()" aria-label="Toggle Recon Hub">
-        <span>HUB</span>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
+        <span>Hub</span>
       </button>
-      <button class="btn-icon theme-toggle-btn" id="theme-toggle-btn" title="Toggle Notion Light Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
-        <span id="theme-toggle-icon">☀️</span> <span id="theme-toggle-label">NOTION</span>
+      <button class="btn-icon theme-toggle-btn" id="theme-toggle-btn" title="Switch Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
+        <span id="theme-toggle-icon" style="display:inline-flex;">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+        </span>
+        <span id="theme-toggle-label">Light</span>
       </button>
-      <button class="btn-icon" id="stop-btn" title="Stop investigation" aria-label="Stop investigation" style="display:none">
-        STOP
+      <button class="btn-icon btn-stop-header" id="stop-btn" title="Stop active prompt" aria-label="Stop active prompt" style="display:none;">
+        <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
+        <span>Stop</span>
       </button>
-      <button class="btn-icon" id="new-chat-btn" title="New investigation" aria-label="Start new investigation" onclick="location.href='/chat'">
-        + NEW
+      <button class="btn-icon" id="new-chat-btn" title="New investigation" aria-label="Start new investigation" onclick="startNewInvestigation()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>New</span>
       </button>
-      <button class="btn-icon" id="help-btn" title="Safety & Investigation Protocol" aria-label="Help" onclick="toggleHelpDrawer(true)">
-        ?
+      <button class="btn-icon" id="help-btn" title="Safety & Protocol" aria-label="Help" onclick="toggleHelpDrawer(true)">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </button>
     </div>
   </header>
 
-  <!-- ── Chat area ───────────────────────────────────────── -->
-  <main class="chat-area" role="main">
+  <div class="app-workspace-container" id="workspace-container">
+
+    <!-- ── Left Sidebar: Persistent Chat History (ChatGPT/Antigravity style) ── -->
+    <aside class="chat-sidebar" id="chat-sidebar" aria-label="Investigation History">
+      <div class="sidebar-header">
+        <div class="sidebar-header-top">
+          <span class="sidebar-brand-label">// PAST INVESTIGATIONS</span>
+          <button class="sidebar-close-btn" onclick="toggleSidebar(false)" title="Collapse Sidebar">&times;</button>
+        </div>
+        <button class="btn-sidebar-new" onclick="startNewInvestigation()" title="Start New Investigation">
+          <span>+</span> NEW INVESTIGATION
+        </button>
+        <div class="sidebar-search-box">
+          <input type="text" id="sidebar-search-input" placeholder="Search past targets…" oninput="handleSidebarSearch(this.value)" autocomplete="off">
+        </div>
+      </div>
+      <div class="sidebar-chat-list" id="sidebar-chat-list" role="list">
+        <div class="sidebar-loading-state">Loading history…</div>
+      </div>
+      <div class="sidebar-footer">
+        <span class="sidebar-footer-stat" id="sidebar-total-cases">0 Investigations</span>
+        <button class="sidebar-clear-all-btn" onclick="clearAllDeletedConversations()" title="Clean deleted sessions">Purge</button>
+      </div>
+    </aside>
+
+    <!-- ── Chat area ───────────────────────────────────────── -->
+    <main class="chat-area" role="main">
     <div class="chat-layout">
 
       <!-- Left Column: Conversation Stream & Composer -->
@@ -68,56 +114,78 @@
         <!-- Message stream -->
         <div class="message-stream" id="message-stream" aria-label="Conversation" aria-live="polite">
 
-          <!-- Welcome state -->
+          <!-- Clean Minimal Welcome Launchpad -->
           <div class="welcome-state" id="welcome-state" role="region" aria-label="Welcome">
-            <div class="welcome-logo-terminal" aria-hidden="true">[ OSINT_GPT ]</div>
-
-            <div class="hero-title-container">
-              <h1 class="welcome-heading animated-hero-title">
-                <span class="animated-text">You tell me something, I will tell you everything</span>
-                <span class="cursor-blink">_</span>
-              </h1>
+            <div class="hero-badge-pill">
+              <span class="hero-badge-dot" aria-hidden="true"></span>
+              <span>OSINT_GPT · MULTI-ENGINE RECONNAISSANCE</span>
             </div>
 
-            <p class="welcome-sub">
-              Paste any clues you have — usernames, emails, phone numbers, domains, wallet addresses, UPI IDs, or files.
-              Automated probes query 120+ email platforms, 400+ social registries, and live web search engines simultaneously.
+            <h1 class="hero-headline">
+              Uncover the digital footprint behind any clue.
+            </h1>
+
+            <p class="hero-subcopy">
+              Drop a handle, email, phone number, domain, or photo. OsintGpt correlates 400+ social registries, email gateways, biometric avatars, and public intel in parallel.
             </p>
 
-            <!-- Supported clue type chips (NO EMOJIS) -->
-            <div class="welcome-clue-types" role="list" aria-label="Supported clue types">
-              <div class="clue-chip" role="listitem">Email (Holehe 120+)</div>
-              <div class="clue-chip" role="listitem">Username (Sherlock 400+)</div>
-              <div class="clue-chip" role="listitem">750+ Platform Registries</div>
-              <div class="clue-chip" role="listitem">Deep Search (Depths 1-4)</div>
-              <div class="clue-chip" role="listitem">Instagram Recovery Probe</div>
-              <div class="clue-chip" role="listitem">Google Dork Web Scraper</div>
-              <div class="clue-chip" role="listitem">Phone number (Carrier/HLR)</div>
-              <div class="clue-chip" role="listitem">Domain / WHOIS</div>
-              <div class="clue-chip" role="listitem">Crypto wallet</div>
-              <div class="clue-chip" role="listitem">UPI ID</div>
+            <div class="hero-capability-strip" role="list" aria-label="Capabilities">
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Holehe 120+</span>
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Sherlock 400+</span>
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Handle Mutations</span>
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Facial Biometrics</span>
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Instagram Telemetry</span>
+              <span class="cap-pill" role="listitem"><span class="cap-pill-dot"></span>Phone &amp; Domain Intel</span>
             </div>
 
-            <!-- Example prompts -->
-            <div style="display:flex;flex-direction:column;gap:0.5rem;width:100%;max-width:560px;margin-top:1rem;">
-              <p style="font-size:0.75rem;color:var(--text-muted);text-align:left;margin-bottom:0.25rem;letter-spacing:1px;font-family:var(--font-mono)">// QUICK-LAUNCH INVESTIGATION EXAMPLES</p>
-              <button class="example-prompt-btn" onclick="fillExample(this)" aria-label="Use example prompt">
-                username is namansethiiii and the email is namansethi1167@gmail.com
+            <div class="hero-launch-grid">
+              <button class="example-prompt-card" onclick="fillExample(this)" data-prompt="username is namansethiiii and email is namansethi1167@gmail.com" aria-label="Use handle and email example">
+                <div class="launch-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                </div>
+                <div class="launch-text-col">
+                  <div class="launch-title">Identity &amp; Email Correlation</div>
+                  <div class="launch-prompt-preview">@namansethiiii + namansethi1167@gmail.com</div>
+                </div>
+                <span class="launch-arrow" aria-hidden="true">&rarr;</span>
               </button>
-              <button class="example-prompt-btn" onclick="fillExample(this)" aria-label="Use example prompt">
-                Investigate target handle @nasa across all platforms with Deep Search
+
+              <button class="example-prompt-card" onclick="fillExample(this)" data-prompt="hunt username variants and mutate handle for @namansethiiii" aria-label="Use handle mutation example">
+                <div class="launch-icon cyan">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 3 21 3 21 8"/><line x1="4" y1="20" x2="21" y2="3"/><polyline points="21 16 21 21 16 21"/><line x1="15" y1="15" x2="21" y2="21"/></svg>
+                </div>
+                <div class="launch-text-col">
+                  <div class="launch-title">Handle Mutation Sweep</div>
+                  <div class="launch-prompt-preview">Evolve &amp; probe alt accounts for @namansethiiii</div>
+                </div>
+                <span class="launch-arrow" aria-hidden="true">&rarr;</span>
               </button>
-              <button class="example-prompt-btn" onclick="fillExample(this)" aria-label="Use example prompt">
-                Investigate phone number +91-9876543210 and find telecom carrier, circle, and linked accounts
+
+              <button class="example-prompt-card" onclick="fillExample(this)" data-prompt="Investigate phone number +91-9876543210 and find carrier, circle, and WhatsApp presence" aria-label="Use phone recon example">
+                <div class="launch-icon">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.127.96.361 1.903.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.907.339 1.85.573 2.81.7A2 2 0 0 1 22 16.92z"/></svg>
+                </div>
+                <div class="launch-text-col">
+                  <div class="launch-title">Phone &amp; Telecom Trace</div>
+                  <div class="launch-prompt-preview">+91-9876543210 · Carrier, HLR &amp; WhatsApp</div>
+                </div>
+                <span class="launch-arrow" aria-hidden="true">&rarr;</span>
               </button>
-              <button class="example-prompt-btn" onclick="fillExample(this)" aria-label="Use example prompt">
-                Check domain example-crypto-deals.in and correlate WHOIS, DNS records, and contact handles
+
+              <button class="example-prompt-card" onclick="fillExample(this)" data-prompt="Check domain github.com and correlate DNS, WHOIS, and LinkedIn employees" aria-label="Use domain recon example">
+                <div class="launch-icon cyan">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+                </div>
+                <div class="launch-text-col">
+                  <div class="launch-title">Domain &amp; Org Recon</div>
+                  <div class="launch-prompt-preview">DNS records, RDAP ownership &amp; CrossLinked</div>
+                </div>
+                <span class="launch-arrow" aria-hidden="true">&rarr;</span>
               </button>
             </div>
 
             <p class="welcome-disclaimer">
-              OSINT Engine operates exclusively on open-source intelligence and public network gateways.
-              Zero credentials required. Findings are investigative leads for intelligence correlation.
+              Operates exclusively on public open-source gateways. Findings represent unverified investigative leads.
             </p>
           </div>
 
@@ -140,13 +208,15 @@
               <div class="composer-actions">
                 <!-- Attach file -->
                 <button class="btn-composer btn-attach" id="attach-btn" title="Attach file for local analysis" aria-label="Attach file">
-                  ATTACH
+                  <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+                  <span>Attach</span>
                 </button>
                 <input type="file" id="file-input" accept="image/*,application/pdf" style="display:none" aria-hidden="true">
 
                 <!-- Send -->
                 <button class="btn-composer btn-send" id="send-btn" disabled aria-label="Send">
-                  SEND &gt;
+                  <span>Send</span>
+                  <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
                 </button>
               </div>
             </div>
@@ -166,107 +236,297 @@
         <!-- Header -->
         <div class="hub-header">
           <div class="hub-header-title">
-            <span class="hub-live-dot">●</span> RECON_HUB // LIVE INTEL
+            <span class="hub-live-dot">●</span> INTEL_HUB // RECON & ANALYTICS
           </div>
-          <span class="hub-status-badge" id="hub-engine-status">6 PROBES READY</span>
+          <span class="hub-status-badge" id="hub-engine-status">MULTI-VECTOR READY</span>
         </div>
 
-        <!-- Target Identification -->
-        <div class="hub-card hub-target-card">
-          <div class="hub-card-label">// TARGET ACQUISITION</div>
-          <div class="hub-target-val" id="hub-target-val">AWAITING CLUES</div>
-          <div class="hub-target-meta">
-            <span class="hub-meta-badge" id="hub-target-type">IDLE</span>
-            <span class="hub-meta-badge conf" id="hub-target-conf">STANDBY</span>
+        <!-- Sleek Intel Tab Navigation Bar with Sliding Indicator -->
+        <div class="intel-tab-bar" role="tablist" aria-label="Intelligence Views">
+          <div class="intel-tab-indicator" id="intel-tab-indicator" aria-hidden="true"></div>
+          <button class="intel-tab-btn active" id="tab-btn-footprint" onclick="switchIntelTab('footprint')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49m-8.48-.01a6 6 0 0 1 0-8.49m11.31-2.82a10 10 0 0 1 0 14.14m-14.14 0a10 10 0 0 1 0-14.14"/></svg>
+            <span>Radar</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-story" onclick="switchIntelTab('story')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            <span>Story</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-map" onclick="switchIntelTab('map')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="1 6 1 22 8 18 16 22 23 18 23 2 16 6 8 2 1 6"/><line x1="8" y1="2" x2="8" y2="18"/><line x1="16" y1="6" x2="16" y2="22"/></svg>
+            <span>Map</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-pivot" onclick="switchIntelTab('pivot')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>
+            <span>Pivot</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-network" onclick="switchIntelTab('network')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            <span>Network</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-activity" onclick="switchIntelTab('activity')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+            <span>Activity</span>
+          </button>
+          <button class="intel-tab-btn" id="tab-btn-export" onclick="switchIntelTab('export')">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+            <span>Dossier</span>
+          </button>
+        </div>
+
+        <!-- TAB 1: RADAR / FOOTPRINT (Default) -->
+        <div class="intel-tab-panel active" id="intel-panel-footprint">
+          <!-- Target Identification -->
+          <div class="hub-card hub-target-card">
+            <div class="hub-card-label">// TARGET ACQUISITION</div>
+            <div class="hub-target-val" id="hub-target-val">AWAITING CLUES</div>
+            <div class="hub-target-meta">
+              <span class="hub-meta-badge" id="hub-target-type">IDLE</span>
+              <span class="hub-meta-badge conf" id="hub-target-conf">STANDBY</span>
+            </div>
+          </div>
+
+          <!-- Recovery & Contact Telemetry Card -->
+          <div class="hub-card hub-recovery-card" id="hub-recovery-card" style="display:none; border-color: rgba(14, 165, 233, 0.4); background: rgba(14, 165, 233, 0.03);">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label" style="color: #38bdf8;">// RECOVERY & CONTACT TELEMETRY</div>
+              <span class="hub-count-pill" id="hub-recovery-pill" style="background: rgba(14, 165, 233, 0.2); color: #38bdf8;">ACTIVE</span>
+            </div>
+            <p class="hub-card-sub">Instagram password reset coordinates & unmasked algorithmic candidates:</p>
+            <div id="hub-recovery-content" style="margin-top: 0.5rem; display: flex; flex-direction: column; gap: 0.6rem;"></div>
+          </div>
+
+          <!-- Discovered Footprint / Brand Cards Matrix -->
+          <div class="hub-card hub-footprint-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// DISCOVERED DIGITAL FOOTPRINT</div>
+              <span class="hub-count-pill" id="hub-footprint-count">0 CONFIRMED</span>
+            </div>
+            <p class="hub-card-sub">Brand cards update in real time. Click any card to open profile:</p>
+            <div class="hub-discovered-grid" id="hub-discovered-grid">
+              <div class="hub-empty-state" id="hub-empty-state">
+                <div class="hub-radar-beacon" aria-hidden="true">
+                  <svg class="hub-radar-rings" viewBox="0 0 56 56">
+                    <circle cx="28" cy="28" r="24"></circle>
+                    <circle cx="28" cy="28" r="15"></circle>
+                    <circle cx="28" cy="28" r="6"></circle>
+                    <line x1="4" y1="28" x2="52" y2="28"></line>
+                    <line x1="28" y1="4" x2="28" y2="52"></line>
+                  </svg>
+                  <div class="hub-radar-sweep"></div>
+                  <span class="hub-radar-blip blip-a"></span>
+                  <span class="hub-radar-blip blip-b"></span>
+                </div>
+                <span class="hub-empty-icon">RADAR STANDBY</span>
+                <p>Monitoring 500+ public endpoints. Submit a handle, email, or phone number to lock targets.</p>
+              </div>
+            </div>
+          </div>
+
+          <!-- Engine Telemetry -->
+          <div class="hub-card hub-telemetry-card">
+            <div class="hub-card-label">// ACTIVE ENGINE TELEMETRY</div>
+            <div class="hub-telemetry-grid">
+              <div class="telemetry-item" id="tel-holehe">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">HOLEHE</span>
+                  <span class="telemetry-status ready" id="tel-holehe-status">READY</span>
+                </div>
+                <div class="telemetry-desc">120+ Email Gateways</div>
+              </div>
+              <div class="telemetry-item" id="tel-sherlock">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">SHERLOCK</span>
+                  <span class="telemetry-status ready" id="tel-sherlock-status">READY</span>
+                </div>
+                <div class="telemetry-desc">400+ Social Registries</div>
+              </div>
+              <div class="telemetry-item" id="tel-toutatis">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">TOUTATIS</span>
+                  <span class="telemetry-status ready" id="tel-toutatis-status">READY</span>
+                </div>
+                <div class="telemetry-desc">Instagram Recovery Probe</div>
+              </div>
+              <div class="telemetry-item" id="tel-dorker">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">DORK CRAWLER</span>
+                  <span class="telemetry-status ready" id="tel-dorker-status">READY</span>
+                </div>
+                <div class="telemetry-desc">Search & Bio Scraper</div>
+              </div>
+              <div class="telemetry-item" id="tel-phoneinfoga">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">PHONEINFOGA</span>
+                  <span class="telemetry-status ready" id="tel-phoneinfoga-status">READY</span>
+                </div>
+                <div class="telemetry-desc">HLR & Telecom Carrier</div>
+              </div>
+              <div class="telemetry-item" id="tel-crosslinked">
+                <div class="telemetry-top">
+                  <span class="telemetry-name">CROSSLINKED</span>
+                  <span class="telemetry-status ready" id="tel-crosslinked-status">READY</span>
+                </div>
+                <div class="telemetry-desc">Corporate Organization Map</div>
+              </div>
+            </div>
           </div>
         </div>
 
-        <!-- Discovered Footprint / Brand Cards Matrix -->
-        <div class="hub-card hub-footprint-card">
-          <div class="hub-card-header-row">
-            <div class="hub-card-label">// DISCOVERED DIGITAL FOOTPRINT</div>
-            <span class="hub-count-pill" id="hub-footprint-count">0 CONFIRMED</span>
-          </div>
-          <p class="hub-card-sub">Brand cards update in real time. Click any card to open profile:</p>
-          <div class="hub-discovered-grid" id="hub-discovered-grid">
-            <div class="hub-empty-state" id="hub-empty-state">
-              <span class="hub-empty-icon">[ RADAR STANDBY ]</span>
-              <p>No verified accounts captured yet. Submit a handle, email, or phone number to probe 500+ endpoints.</p>
+        <!-- TAB: DAY-IN-THE-LIFE AI NARRATIVE -->
+        <div class="intel-tab-panel" id="intel-panel-story" style="display:none">
+          <div class="hub-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// DAY-IN-THE-LIFE CHRONO NARRATIVE</div>
+              <span class="hub-count-pill" id="intel-story-badge">AI DEDUCTION</span>
             </div>
-          </div>
-        </div>
-
-        <!-- Engine Telemetry -->
-        <div class="hub-card hub-telemetry-card">
-          <div class="hub-card-label">// ACTIVE ENGINE TELEMETRY</div>
-          <div class="hub-telemetry-grid">
-            <div class="telemetry-item" id="tel-holehe">
-              <div class="telemetry-top">
-                <span class="telemetry-name">HOLEHE</span>
-                <span class="telemetry-status ready" id="tel-holehe-status">READY</span>
+            <p class="hub-card-sub" id="intel-story-summary">Synthesizing chronological events, scene briefs, and companion encounters...</p>
+            <div class="story-chapters-list" id="story-chapters-list" style="display:flex;flex-direction:column;gap:0.75rem;margin-top:0.75rem;max-height:480px;overflow-y:auto;padding-right:4px;">
+              <div class="hub-empty-state">
+                <span class="hub-empty-icon">[ STORY AWAITING TIMELINE ]</span>
+                <p>Run investigation on any profile to construct a chronological Day-in-the-Life narrative.</p>
               </div>
-              <div class="telemetry-desc">120+ Email Gateways</div>
-            </div>
-            <div class="telemetry-item" id="tel-sherlock">
-              <div class="telemetry-top">
-                <span class="telemetry-name">SHERLOCK</span>
-                <span class="telemetry-status ready" id="tel-sherlock-status">READY</span>
-              </div>
-              <div class="telemetry-desc">400+ Social Registries</div>
-            </div>
-            <div class="telemetry-item" id="tel-toutatis">
-              <div class="telemetry-top">
-                <span class="telemetry-name">TOUTATIS</span>
-                <span class="telemetry-status ready" id="tel-toutatis-status">READY</span>
-              </div>
-              <div class="telemetry-desc">Instagram Recovery Probe</div>
-            </div>
-            <div class="telemetry-item" id="tel-dorker">
-              <div class="telemetry-top">
-                <span class="telemetry-name">DORK CRAWLER</span>
-                <span class="telemetry-status ready" id="tel-dorker-status">READY</span>
-              </div>
-              <div class="telemetry-desc">Search & Bio Scraper</div>
-            </div>
-            <div class="telemetry-item" id="tel-phoneinfoga">
-              <div class="telemetry-top">
-                <span class="telemetry-name">PHONEINFOGA</span>
-                <span class="telemetry-status ready" id="tel-phoneinfoga-status">READY</span>
-              </div>
-              <div class="telemetry-desc">HLR & Telecom Carrier</div>
-            </div>
-            <div class="telemetry-item" id="tel-crosslinked">
-              <div class="telemetry-top">
-                <span class="telemetry-name">CROSSLINKED</span>
-                <span class="telemetry-status ready" id="tel-crosslinked-status">READY</span>
-              </div>
-              <div class="telemetry-desc">Corporate Organization Map</div>
             </div>
           </div>
         </div>
 
-        <!-- Quick Dossier Actions -->
-        <div class="hub-card hub-actions-card">
-          <div class="hub-card-label">// DOSSIER CONTROLS</div>
-          <div class="hub-actions-grid">
-            <button class="hub-btn" onclick="exportReport('markdown')">
-              <span>[ 📥 EXPORT MARKDOWN ]</span>
-            </button>
-            <button class="hub-btn" onclick="exportReport('json')">
-              <span>[ 📄 EXPORT RAW JSON ]</span>
-            </button>
-            <button class="hub-btn" onclick="exportReport('copy')">
-              <span>[ 📋 COPY BRIEFING ]</span>
-            </button>
-            <button class="hub-btn danger" onclick="location.href='/chat'">
-              <span>[ 🔄 NEW INVESTIGATION ]</span>
-            </button>
+        <!-- TAB 2: GEOLOCATION & MOVEMENT MAP (Leaflet.js) -->
+        <div class="intel-tab-panel" id="intel-panel-map" style="display:none">
+          <div class="hub-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// GEOLOCATION & MOVEMENT MAP</div>
+              <span class="hub-count-pill" id="intel-map-count">0 PINS</span>
+            </div>
+            <p class="hub-card-sub">Pins represent geotags and city settings. Cyan dashed lines indicate chronological travel routes & flights:</p>
+            <div id="intel-map-container" style="height: 380px; width: 100%; border-radius: 8px; border: 1px solid var(--border-color); margin-top: 0.5rem; background: #0b0f19;"></div>
+            <div id="intel-map-legend" class="intel-map-legend" style="margin-top: 0.6rem; font-size: 0.75rem; color: var(--text-muted); font-family: var(--font-mono);">
+              Click on pins to inspect post photo, AI scene brief, and direct links.
+              <div id="intel-flight-routes-summary" style="margin-top:0.4rem;font-size:0.75rem;color:#38bdf8;font-weight:600;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB: MULTI-PLATFORM PIVOT SWEEP -->
+        <div class="intel-tab-panel" id="intel-panel-pivot" style="display:none">
+          <div class="hub-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// MULTI-PLATFORM PROFILE SWEEP</div>
+              <span class="hub-count-pill" id="intel-pivot-badge">10+ REGISTRIES</span>
+            </div>
+            <p class="hub-card-sub">Automatic cross-platform handle detection across social, developer, and media registries:</p>
+            <div class="pivot-grid" id="intel-pivot-grid" style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin-top:0.75rem;max-height:450px;overflow-y:auto;">
+              <div class="hub-empty-state" style="grid-column: span 2;">
+                <span class="hub-empty-icon">[ PIVOT STANDBY ]</span>
+                <p>Submit a target handle to probe 10+ registries in parallel.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 3: POSTING CADENCE & ACTIVITY HEATMAP (Chart.js) -->
+        <div class="intel-tab-panel" id="intel-panel-activity" style="display:none">
+          <div class="hub-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// POSTING CADENCE & SLEEP INFERENCE</div>
+              <span class="hub-count-pill" id="intel-activity-badge">ANALYTICS</span>
+            </div>
+            <div class="activity-summary-metrics" id="activity-summary-metrics" style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin:0.75rem 0;">
+              <div class="activity-metric-box">
+                <div class="activity-metric-lbl">PEAK POSTING HOURS</div>
+                <div class="activity-metric-val" id="act-metric-peak">Awaiting post data</div>
+              </div>
+              <div class="activity-metric-box">
+                <div class="activity-metric-lbl">INFERRED SLEEP (DORMANT)</div>
+                <div class="activity-metric-val" id="act-metric-dormant">Awaiting post data</div>
+              </div>
+              <div class="activity-metric-box">
+                <div class="activity-metric-lbl">MOST ACTIVE DAY</div>
+                <div class="activity-metric-val" id="act-metric-day">Awaiting post data</div>
+              </div>
+              <div class="activity-metric-box">
+                <div class="activity-metric-lbl">ALIGNED TIMEZONE</div>
+                <div class="activity-metric-val" id="act-metric-tz">Asia/Kolkata (IST)</div>
+              </div>
+            </div>
+            <div style="margin-top:1rem;">
+              <div style="font-size:0.7rem;font-family:var(--font-mono);color:var(--text-muted);margin-bottom:0.25rem;">24-HOUR POST DISTRIBUTION (UTC/HOURLY):</div>
+              <div style="height:190px;position:relative;">
+                <canvas id="activity-chart-canvas"></canvas>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 4: INTERACTIVE SOCIAL NETWORK GRAPH (D3.js) -->
+        <div class="intel-tab-panel" id="intel-panel-network" style="display:none">
+          <div class="hub-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// SOCIAL INTERACTION NETWORK</div>
+              <span class="hub-count-pill" id="intel-network-count">D3 FORCE</span>
+            </div>
+            <p class="hub-card-sub">Interactive force graph: Gold = Target, Cyan = Uploaders, Green = Co-tagged, Purple = Commenters:</p>
+            <div id="intel-network-container" style="height: 340px; width: 100%; border-radius: 8px; border: 1px solid var(--border-color); background: #080c14; position: relative; overflow: hidden;">
+              <svg id="network-graph-svg" style="width: 100%; height: 100%;"></svg>
+            </div>
+            <div id="network-node-tooltip" class="network-tooltip" style="display:none;"></div>
+
+            <!-- Cross-Target Correlation Bar -->
+            <div class="correlate-bar" style="margin-top:0.75rem;padding:0.6rem;background:rgba(255,255,255,0.02);border:1px solid var(--border-color);border-radius:6px;">
+              <div style="font-size:0.7rem;font-weight:700;color:var(--text-muted);font-family:var(--font-mono);margin-bottom:0.35rem;">// CROSS-TARGET CORRELATION ENGINE:</div>
+              <div style="display:flex;gap:0.4rem;">
+                <input type="text" id="correlate-target-input" placeholder="Compare with @companion (e.g. harsh_mishra_187)..." style="flex:1;background:rgba(0,0,0,0.3);border:1px solid var(--border-color);border-radius:4px;padding:0.35rem 0.6rem;font-size:0.75rem;color:var(--text-color);font-family:var(--font-mono);" />
+                <button class="btn-dossier-action" style="padding:0.35rem 0.75rem;font-size:0.72rem;background:#0ea5e9;color:#fff;border:none;border-radius:4px;cursor:pointer;font-weight:700;" onclick="triggerCrossCorrelation()">COMPARE</button>
+              </div>
+              <div id="correlate-result-box" style="margin-top:0.5rem;display:none;font-size:0.75rem;padding:0.5rem;border-radius:4px;background:rgba(14,165,233,0.08);border:1px solid rgba(14,165,233,0.3);max-height:180px;overflow-y:auto;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 5: PUBLICATION-GRADE DOSSIER EXPORT -->
+        <div class="intel-tab-panel" id="intel-panel-export" style="display:none">
+          <div class="hub-card hub-actions-card">
+            <div class="hub-card-header-row">
+              <div class="hub-card-label">// DOSSIER ARCHIVE & EXPORT</div>
+              <span class="hub-count-pill">PDF READY</span>
+            </div>
+            <p class="hub-card-sub">Export publication-grade, self-contained dossiers with embedded styling, brand cards, and post photos:</p>
+            <div class="dossier-export-grid" style="display:flex;flex-direction:column;gap:0.75rem;margin-top:1rem;">
+              <button class="btn-dossier-action btn-dossier-html" onclick="exportReport('html')">
+                <span class="dossier-icon">🌐</span>
+                <div class="dossier-desc">
+                  <div class="dossier-title">Download Full HTML Dossier (PDF-Ready)</div>
+                  <div class="dossier-sub">Self-contained file with embedded photos, brand cards & print stylesheets</div>
+                </div>
+              </button>
+              <button class="btn-dossier-action btn-dossier-pdf" onclick="openPrintPreview()">
+                <span class="dossier-icon">🖨️</span>
+                <div class="dossier-desc">
+                  <div class="dossier-title">Print to PDF Directly</div>
+                  <div class="dossier-sub">Opens print preview optimized for standard A4/Letter PDF export</div>
+                </div>
+              </button>
+              <button class="btn-dossier-action btn-dossier-md" onclick="exportReport('markdown')">
+                <span class="dossier-icon">📄</span>
+                <div class="dossier-desc">
+                  <div class="dossier-title">Export Markdown Dossier</div>
+                  <div class="dossier-sub">Standard GitHub-flavored markdown with direct image references</div>
+                </div>
+              </button>
+              <button class="btn-dossier-action btn-dossier-json" onclick="exportReport('json')">
+                <span class="dossier-icon">📊</span>
+                <div class="dossier-desc">
+                  <div class="dossier-title">Export Raw JSON Evidence</div>
+                  <div class="dossier-sub">Complete programmatic telemetry schema for SIEM / MISP ingestion</div>
+                </div>
+              </button>
+            </div>
           </div>
         </div>
 
       </aside>
     </div><!-- /chat-layout -->
   </main>
+  </div><!-- /app-workspace-container -->
 
 </div><!-- /app-shell -->
 
@@ -274,22 +534,24 @@
 <div class="help-drawer-backdrop" id="help-backdrop" onclick="toggleHelpDrawer(false)" aria-hidden="true"></div>
 <aside class="help-drawer" id="help-drawer" role="dialog" aria-labelledby="help-drawer-title" aria-modal="true">
   <div class="help-drawer-header">
-    <div style="display:flex;align-items:center;gap:0.6rem">
-      <div class="help-logo-badge">[#]</div>
+    <div style="display:flex;align-items:center;gap:0.65rem">
+      <div class="help-logo-badge" aria-hidden="true">OG</div>
       <div>
-        <div class="help-drawer-title" id="help-drawer-title">SAFETY & INVESTIGATION PROTOCOL</div>
-        <div class="help-drawer-subtitle">// ETHICAL RULES & RECONNAISSANCE GUIDE</div>
+        <div class="help-drawer-title" id="help-drawer-title">Safety &amp; Investigation Protocol</div>
+        <div class="help-drawer-subtitle">Ethical Guidelines &amp; Reconnaissance Scope</div>
       </div>
     </div>
-    <button class="help-close-btn" onclick="toggleHelpDrawer(false)" aria-label="Close Help Drawer">✕</button>
+    <button type="button" class="help-close-btn" onclick="toggleHelpDrawer(false)" aria-label="Close Help Drawer">
+      <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
   </div>
 
   <div class="help-drawer-body">
     <!-- Defensive rules -->
-    <div class="help-card" style="border-left: 3px solid var(--amber);">
+    <div class="help-card help-card-amber">
       <div class="help-card-header">
-        <span class="help-card-tag" style="color:var(--amber)">01 // DEFENSIVE SCOPE</span>
-        <span class="badge badge-warning" style="font-size:0.65rem">Strict Rule</span>
+        <span class="help-card-tag" style="color:var(--amber)">01 · DEFENSIVE SCOPE</span>
+        <span class="help-pill amber">Strict Rule</span>
       </div>
       <p class="help-card-desc">
         OsintGpt generates <strong>defensive public-source intelligence leads</strong>. It never accesses private credentials, infiltrates closed channels, or outputs automated legal guilt declarations.
@@ -302,10 +564,10 @@
     </div>
 
     <!-- Confidence scoring -->
-    <div class="help-card" style="border-left: 3px solid var(--cyan);">
+    <div class="help-card help-card-cyan">
       <div class="help-card-header">
-        <span class="help-card-tag" style="color:var(--cyan)">02 // CONFIDENCE SCORING</span>
-        <span class="badge badge-info" style="font-size:0.65rem">Evaluation</span>
+        <span class="help-card-tag" style="color:var(--cyan)">02 · CONFIDENCE SCORING</span>
+        <span class="help-pill cyan">Evaluation</span>
       </div>
       <p class="help-card-desc">
         Evidence records are graded across three confidence tiers. All findings require human investigator review.
@@ -317,59 +579,60 @@
         </div>
         <div class="help-tier-box">
           <strong style="color:var(--amber)">MEDIUM</strong>
-          <p>Corroborated across separate platforms / matching bios.</p>
+          <p>Corroborated across separate platforms or matching bios.</p>
         </div>
         <div class="help-tier-box">
-          <strong style="color:var(--cyan)">HIGH</strong>
-          <p>Multi-signal verification linking payment/WHOIS/carrier records.</p>
+          <strong style="color:var(--emerald)">HIGH</strong>
+          <p>Multi-signal verification linking payment, WHOIS, or carrier records.</p>
         </div>
       </div>
     </div>
 
     <!-- Supported Inputs -->
-    <div class="help-card" style="border-left: 3px solid var(--emerald);">
+    <div class="help-card help-card-emerald">
       <div class="help-card-header">
-        <span class="help-card-tag" style="color:var(--emerald)">03 // RECOGNIZED CLUE TYPES</span>
-        <span class="badge badge-success" style="font-size:0.65rem">Auto-Extract</span>
+        <span class="help-card-tag" style="color:var(--emerald)">03 · RECOGNIZED CLUE TYPES</span>
+        <span class="help-pill emerald">Auto-Extract</span>
       </div>
       <div class="help-clue-grid">
-        <div class="help-clue-item"><code>Phone Numbers</code> E.164 & national formats (PhoneInfoga)</div>
-        <div class="help-clue-item"><code>Usernames</code> Social handles & variants</div>
-        <div class="help-clue-item"><code>Domains / URLs</code> WHOIS, RDAP, DNS records</div>
-        <div class="help-clue-item"><code>Email Addresses</code> Permutations & domain mx</div>
-        <div class="help-clue-item"><code>UPI IDs</code> Indian payment handle structures</div>
-        <div class="help-clue-item"><code>Crypto Wallets</code> BTC, ETH public address analysis</div>
+        <div class="help-clue-item"><span class="help-clue-chip">Phone Numbers</span><span>E.164 &amp; national formats (PhoneInfoga)</span></div>
+        <div class="help-clue-item"><span class="help-clue-chip">Usernames</span><span>Social handles &amp; mutation sweeps</span></div>
+        <div class="help-clue-item"><span class="help-clue-chip">Domains / URLs</span><span>WHOIS, RDAP &amp; DNS records</span></div>
+        <div class="help-clue-item"><span class="help-clue-chip">Email Addresses</span><span>Holehe 120+, permutations &amp; MX checks</span></div>
+        <div class="help-clue-item"><span class="help-clue-chip">UPI IDs</span><span>Indian payment handle structures</span></div>
+        <div class="help-clue-item"><span class="help-clue-chip">Crypto Wallets</span><span>BTC &amp; ETH public address telemetry</span></div>
       </div>
     </div>
 
     <!-- Lawful Escalation -->
-    <div class="help-card" style="border-left: 3px solid var(--emerald);">
+    <div class="help-card">
       <div class="help-card-header">
-        <span class="help-card-tag" style="color:var(--text-primary)">04 // LAWFUL ESCALATIONS</span>
-        <span class="badge badge-neutral" style="font-size:0.65rem">Reporting</span>
+        <span class="help-card-tag" style="color:var(--text-primary)">04 · LAWFUL ESCALATIONS</span>
+        <span class="help-pill neutral">Reporting</span>
       </div>
       <p class="help-card-desc">
         For verified financial or cyber fraud cases, submit dossiers directly to official authorities:
       </p>
       <div style="display:flex;flex-direction:column;gap:0.4rem;margin-top:0.4rem">
         <a href="https://cybercrime.gov.in" target="_blank" rel="noopener noreferrer" class="help-link-row">
-          <span>🇮🇳 India Cybercrime Portal (cybercrime.gov.in)</span>
-          <span>&rarr;</span>
+          <span>India Cybercrime Portal (cybercrime.gov.in)</span>
+          <span class="help-link-arrow" aria-hidden="true">&rarr;</span>
         </a>
         <a href="https://www.ic3.gov" target="_blank" rel="noopener noreferrer" class="help-link-row">
-          <span>🇺🇸 FBI IC3 Portal (ic3.gov)</span>
-          <span>&rarr;</span>
+          <span>FBI IC3 Portal (ic3.gov)</span>
+          <span class="help-link-arrow" aria-hidden="true">&rarr;</span>
         </a>
       </div>
     </div>
   </div>
 
   <div class="help-drawer-footer">
-    <a href="/help" class="btn btn-secondary" style="font-size:0.8rem;padding:0.5rem 0.9rem">
-      🗂️ Full Documentation (/help)
+    <a href="/help" class="help-footer-link">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+      <span>Full Documentation</span>
     </a>
-    <button class="btn btn-primary" onclick="toggleHelpDrawer(false)" style="font-size:0.8rem;padding:0.5rem 1.1rem">
-      [ CLOSE ]
+    <button type="button" class="help-footer-close" onclick="toggleHelpDrawer(false)">
+      Done
     </button>
   </div>
 </aside>
@@ -399,16 +662,17 @@
   box-shadow: 0 0 12px rgba(0, 255, 102, 0.15);
 }
 
-/* ── Help Drawer Styles ────────────────────────────────── */
+/* ── Help Drawer Styles (/animate Recipes: --ease-drawer + Stagger Transitions) ── */
 .help-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0, 0, 0, 0.75);
-  backdrop-filter: blur(4px);
+  background: rgba(9, 9, 11, 0.56);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
   z-index: 200;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 220ms ease;
+  transition: opacity 240ms var(--ease-out);
 }
 .help-drawer-backdrop.active {
   opacity: 1;
@@ -421,24 +685,25 @@
   right: 0;
   bottom: 0;
   width: 100%;
-  max-width: 520px;
-  background: #050806;
-  border-left: 1px solid var(--border-focus);
-  box-shadow: -10px 0 40px rgba(0, 255, 102, 0.12);
+  max-width: 500px;
+  background: var(--bg-panel);
+  border-left: 1px solid var(--border);
+  box-shadow: none;
   z-index: 201;
   display: flex;
   flex-direction: column;
   transform: translateX(100%);
-  transition: transform 250ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 360ms var(--ease-drawer);
   font-family: var(--font-body);
 }
 .help-drawer.active {
   transform: translateX(0);
+  box-shadow: var(--shadow-float);
 }
 
 .help-drawer-header {
-  padding: 1.1rem 1.4rem;
-  background: #090e0b;
+  padding: 1rem 1.35rem;
+  background: var(--bg-sidebar);
   border-bottom: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
@@ -446,69 +711,89 @@
 }
 
 .help-logo-badge {
-  background: #000;
-  border: 1px solid var(--emerald);
-  color: var(--emerald);
+  background: linear-gradient(135deg, var(--emerald), #059669);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #ffffff;
   width: 32px;
   height: 32px;
   display: flex;
   align-items: center;
   justify-content: center;
+  font-family: var(--font-mono);
   font-weight: 700;
-  font-size: 0.85rem;
-  border-radius: var(--radius-sm);
-  box-shadow: 0 0 10px var(--emerald-dim);
+  font-size: 0.78rem;
+  border-radius: 8px;
+  box-shadow: 0 2px 10px rgba(16, 185, 129, 0.28);
 }
 
 .help-drawer-title {
-  font-size: 0.85rem;
+  font-size: 0.92rem;
   font-weight: 700;
   color: var(--text-primary);
-  letter-spacing: 0.5px;
+  letter-spacing: -0.01em;
 }
 
 .help-drawer-subtitle {
-  font-size: 0.65rem;
+  font-size: 0.72rem;
   color: var(--text-muted);
-  letter-spacing: 1px;
 }
 
 .help-close-btn {
-  background: transparent;
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
-  color: var(--text-muted);
-  width: 30px;
-  height: 30px;
+  color: var(--text-secondary);
+  width: 32px;
+  height: 32px;
   border-radius: var(--radius-sm);
   display: flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
-  font-size: 0.85rem;
-  transition: all 160ms ease;
+  transition: transform 140ms var(--ease-out), background-color 150ms ease, color 150ms ease, border-color 150ms ease;
 }
-.help-close-btn:hover {
-  border-color: var(--red);
-  color: var(--red);
-  background: var(--red-dim);
+.help-close-btn:active {
+  transform: scale(0.95);
+}
+@media (hover: hover) and (pointer: fine) {
+  .help-close-btn:hover {
+    border-color: color-mix(in srgb, var(--red) 45%, var(--border));
+    color: var(--red);
+    background: var(--red-dim);
+  }
 }
 
 .help-drawer-body {
   flex: 1;
   overflow-y: auto;
-  padding: 1.25rem 1.4rem;
+  padding: 1.15rem 1.35rem;
   display: flex;
   flex-direction: column;
-  gap: 1rem;
+  gap: 0.9rem;
+  background: var(--bg-panel);
 }
 
 .help-card {
-  background: #0c120e;
+  background: var(--bg-elevated);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 1rem 1.15rem;
-  position: relative;
+  padding: 0.95rem 1.1rem;
+  opacity: 0;
+  transform: translateY(10px);
+  transition: opacity 240ms var(--ease-out), transform 260ms var(--ease-out);
+  transition-delay: 0ms;
 }
+.help-drawer.active .help-card {
+  opacity: 1;
+  transform: translateY(0);
+}
+.help-drawer.active .help-card:nth-child(1) { transition-delay: 45ms; }
+.help-drawer.active .help-card:nth-child(2) { transition-delay: 85ms; }
+.help-drawer.active .help-card:nth-child(3) { transition-delay: 125ms; }
+.help-drawer.active .help-card:nth-child(4) { transition-delay: 165ms; }
+
+.help-card-amber { border-left: 3px solid var(--amber); }
+.help-card-cyan { border-left: 3px solid var(--cyan); }
+.help-card-emerald { border-left: 3px solid var(--emerald); }
 
 .help-card-header {
   display: flex;
@@ -518,16 +803,33 @@
 }
 
 .help-card-tag {
-  font-size: 0.75rem;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
   font-weight: 700;
-  letter-spacing: 0.5px;
+  letter-spacing: 0.04em;
 }
 
+.help-pill {
+  font-family: var(--font-mono);
+  font-size: 0.64rem;
+  font-weight: 600;
+  padding: 0.16rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid transparent;
+}
+.help-pill.amber { background: var(--amber-dim); color: var(--amber); border-color: color-mix(in srgb, var(--amber) 35%, transparent); }
+.help-pill.cyan { background: var(--cyan-dim); color: var(--cyan); border-color: color-mix(in srgb, var(--cyan) 35%, transparent); }
+.help-pill.emerald { background: var(--emerald-dim); color: var(--emerald); border-color: color-mix(in srgb, var(--emerald) 35%, transparent); }
+.help-pill.neutral { background: var(--bg-card-solid); color: var(--text-secondary); border-color: var(--border); }
+
 .help-card-desc {
-  font-size: 0.78rem;
+  font-size: 0.8rem;
   color: var(--text-secondary);
-  line-height: 1.5;
+  line-height: 1.55;
   margin-bottom: 0.5rem;
+}
+.help-card-desc strong {
+  color: var(--text-primary);
 }
 
 .help-bullets {
@@ -535,16 +837,19 @@
   display: flex;
   flex-direction: column;
   gap: 0.4rem;
-  font-size: 0.75rem;
-  color: var(--text-muted);
+  font-size: 0.76rem;
+  color: var(--text-secondary);
   margin-top: 0.4rem;
 }
 .help-bullets li {
   position: relative;
   padding-left: 0.9rem;
 }
+.help-bullets li strong {
+  color: var(--text-primary);
+}
 .help-bullets li::before {
-  content: '>';
+  content: '›';
   position: absolute;
   left: 0;
   color: var(--emerald);
@@ -559,68 +864,151 @@
 }
 
 .help-tier-box {
-  background: #050806;
+  background: var(--bg-card-solid);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  padding: 0.55rem 0.65rem;
-  font-size: 0.68rem;
+  padding: 0.6rem 0.7rem;
+  font-size: 0.7rem;
 }
 .help-tier-box strong {
   display: block;
-  font-size: 0.72rem;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
   margin-bottom: 0.2rem;
 }
 .help-tier-box p {
-  color: var(--text-muted);
-  line-height: 1.35;
+  color: var(--text-secondary);
+  line-height: 1.4;
 }
 
 .help-clue-grid {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 0.4rem;
-  font-size: 0.75rem;
+  gap: 0.42rem;
+  font-size: 0.76rem;
 }
 .help-clue-item {
-  background: #050806;
-  border: 1px solid rgba(0, 255, 102, 0.12);
-  padding: 0.4rem 0.65rem;
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  background: var(--bg-card-solid);
+  border: 1px solid var(--border);
+  padding: 0.45rem 0.65rem;
   border-radius: var(--radius-sm);
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
-.help-clue-item code {
-  color: var(--text-code);
+.help-clue-chip {
+  font-family: var(--font-mono);
+  font-size: 0.68rem;
   font-weight: 600;
-  margin-right: 0.3rem;
+  color: var(--cyan);
+  background: var(--cyan-dim);
+  border: 1px solid color-mix(in srgb, var(--cyan) 28%, transparent);
+  padding: 0.14rem 0.45rem;
+  border-radius: 5px;
+  white-space: nowrap;
 }
 
 .help-link-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  background: #050806;
+  background: var(--bg-card-solid);
   border: 1px solid var(--border);
-  padding: 0.5rem 0.75rem;
+  padding: 0.55rem 0.8rem;
   border-radius: var(--radius-sm);
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  text-decoration: none;
-  transition: all 160ms ease;
-}
-.help-link-row:hover {
-  border-color: var(--emerald);
   color: var(--text-primary);
-  background: var(--bg-hover);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: border-color 160ms ease, background-color 160ms ease, transform 140ms var(--ease-out);
+}
+.help-link-arrow {
+  color: var(--text-muted);
+  transition: transform 160ms var(--ease-out), color 160ms ease;
+}
+.help-link-row:active {
+  transform: scale(0.985);
+}
+@media (hover: hover) and (pointer: fine) {
+  .help-link-row:hover {
+    border-color: var(--emerald);
+    background: var(--bg-hover);
+  }
+  .help-link-row:hover .help-link-arrow {
+    transform: translateX(3px);
+    color: var(--emerald);
+  }
 }
 
 .help-drawer-footer {
-  padding: 1rem 1.4rem;
-  background: #090e0b;
+  padding: 0.9rem 1.35rem;
+  background: var(--bg-sidebar);
   border-top: 1px solid var(--border);
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 0.75rem;
+}
+
+.help-footer-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.48rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
+  font-size: 0.78rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: transform 130ms var(--ease-out), background-color 150ms ease, border-color 150ms ease;
+}
+.help-footer-link:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .help-footer-link:hover {
+    background: var(--bg-hover);
+    border-color: var(--text-muted);
+  }
+}
+
+.help-footer-close {
+  padding: 0.48rem 1.15rem;
+  border-radius: var(--radius-sm);
+  background: var(--emerald);
+  border: 1px solid transparent;
+  color: #ffffff;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 8px rgba(16, 185, 129, 0.22);
+  transition: transform 130ms var(--ease-out), filter 150ms ease;
+}
+.help-footer-close:active { transform: scale(0.97); }
+@media (hover: hover) and (pointer: fine) {
+  .help-footer-close:hover {
+    filter: brightness(1.08);
+    transform: translateY(-1px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .help-drawer {
+    transform: none !important;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 180ms ease;
+  }
+  .help-drawer.active {
+    opacity: 1;
+    pointer-events: auto;
+  }
+  .help-card {
+    transform: none !important;
+    transition: opacity 150ms ease;
+    transition-delay: 0ms !important;
+  }
 }
 
 /* ── Live Scanner Omnibar & Streaming Grid Styles ─────────────────────────── */
@@ -1043,21 +1431,27 @@
 }
 </style>
 
-<script src="/static/js/marked.min.js?v=3.6"></script>
-<script src="/static/js/chat.js?v=3.6"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="/static/js/marked.min.js?v=3.8"></script>
+<script src="/static/js/chat.js?v=5.4"></script>
 <script>
+  const OG_SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
+  const OG_MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
+
   function applyTheme(theme) {
     const icon = document.getElementById("theme-toggle-icon");
     const label = document.getElementById("theme-toggle-label");
     if (theme === "light") {
       document.documentElement.setAttribute("data-theme", "light");
-      if (icon) icon.textContent = "🌙";
-      if (label) label.textContent = "MATRIX";
+      if (icon) icon.innerHTML = OG_MOON_SVG;
+      if (label) label.textContent = "Dark";
       localStorage.setItem("og_theme", "light");
     } else {
       document.documentElement.removeAttribute("data-theme");
-      if (icon) icon.textContent = "☀️";
-      if (label) label.textContent = "NOTION";
+      if (icon) icon.innerHTML = OG_SUN_SVG;
+      if (label) label.textContent = "Light";
       localStorage.setItem("og_theme", "dark");
     }
   }
@@ -1067,6 +1461,14 @@
     applyTheme(isLight ? "dark" : "light");
   }
 
+  function syncIntelTabIndicator() {
+    const activeBtn = document.querySelector(".intel-tab-btn.active");
+    const indicator = document.getElementById("intel-tab-indicator");
+    if (!activeBtn || !indicator) return;
+    indicator.style.width = `${activeBtn.offsetWidth}px`;
+    indicator.style.transform = `translateX(${activeBtn.offsetLeft}px)`;
+  }
+
   document.addEventListener("DOMContentLoaded", function() {
     const saved = localStorage.getItem("og_theme");
     if (saved === "light") {
@@ -1074,12 +1476,19 @@
     } else {
       applyTheme("dark");
     }
+    if (window.innerWidth <= 900) {
+      const sb = document.getElementById("chat-sidebar");
+      if (sb) sb.classList.add("collapsed");
+    }
+    requestAnimationFrame(syncIntelTabIndicator);
   });
+
+  window.addEventListener("resize", syncIntelTabIndicator);
 
   function fillExample(btn) {
     const ta = document.getElementById("composer-textarea");
     if (!ta) return;
-    ta.value = btn.textContent.trim();
+    ta.value = btn.getAttribute("data-prompt") || btn.textContent.trim();
     ta.dispatchEvent(new Event("input"));
     ta.focus();
   }
@@ -1099,10 +1508,15 @@
     }
   }
 
-  function toggleReconHub() {
+  function toggleReconHub(forceOpen) {
     const hub = document.getElementById("recon-hub");
     if (!hub) return;
-    hub.classList.toggle("mobile-open");
+    if (typeof forceOpen === "boolean") {
+      hub.classList.toggle("mobile-open", forceOpen);
+    } else {
+      hub.classList.toggle("mobile-open");
+    }
+    requestAnimationFrame(syncIntelTabIndicator);
   }
 
   document.addEventListener("keydown", function(e) {

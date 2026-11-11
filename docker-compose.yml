@@ -1,29 +1,30 @@
-version: "3.8"
-
 services:
-  fraudtrace:
+  osintgpt:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: fraudtrace_agent
+    container_name: osintgpt_agent
     restart: unless-stopped
     ports:
       - "127.0.0.1:8000:8000"
+    env_file:
+      - .env
     environment:
       - APP_ENV=production
       - DATABASE_URL=sqlite:////app/data/fraudtrace.db
       - LLM_PROVIDER=gemini
-      - SEARCH_PROVIDER=manual
-      - ENABLE_OPTIONAL_TOOLS=false
+      - ENABLE_OPTIONAL_TOOLS=true
+      - ENFORCE_WORKSPACE_ISOLATION=true
+      - RATE_LIMIT_ENABLED=true
       - RETENTION_DAYS=30
     volumes:
-      - fraudtrace_data:/app/data
+      - osintgpt_data:/app/data
     healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:8000/api/health"]
+      test: ["CMD", "curl", "-fsS", "http://localhost:8000/api/health"]
       interval: 30s
       timeout: 5s
       retries: 3
 
 volumes:
-  fraudtrace_data:
+  osintgpt_data:
     driver: local

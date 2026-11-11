@@ -14,10 +14,26 @@ dependencies = [
     "python-dotenv>=1.0.1",
     "jinja2>=3.1.3",
     "httpx>=0.27.0",
+    "curl_cffi>=0.7.0",
+    "beautifulsoup4>=4.12.0",
+    "ddgs>=9.0.0",
+    "duckduckgo_search>=8.1.1",
+    "googlesearch-python>=1.3.0",
+    "pyyaml>=6.0.1",
     "phonenumbers>=8.13.0",
     "pillow>=10.0.0",
+    "numpy>=2.0.0",
+    "opencv-python-headless>=4.10.0",
+    "pytesseract>=0.3.10",
     "networkx>=3.0",
-    "dnspython>=2.6.0"
+    "dnspython>=2.6.0",
+    "holehe>=1.61",
+    "toutatis>=1.31",
+    "ignorant>=1.2",
+    "sherlock-project>=0.16.0",
+    "instaloader>=4.14",
+    "crosslinked>=0.3.0",
+    "pymongo>=4.8.0"
 ]
 
 [project.optional-dependencies]
