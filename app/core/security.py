@@ -203,7 +203,7 @@ def require_admin(request: Request) -> None:
     raise HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Invalid or missing admin credentials.",
-        headers={"WWW-Authenticate": 'Basic realm="OsintGpt Admin"'},
+        headers={"WWW-Authenticate": 'Basic realm="Argus Admin"'},
     )
 
 

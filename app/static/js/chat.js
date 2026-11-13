@@ -553,7 +553,7 @@ function appendFindingAnimation(targets) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   let targetsHtml = "";
   targets.forEach(t => {
@@ -1084,7 +1084,7 @@ function appendMessage(role, text) {
 
   const avatar = document.createElement("div");
   avatar.className = `message-avatar ${isAI ? "ai-avatar" : "user-avatar"}`;
-  avatar.textContent = isAI ? "OG" : "YOU";
+  avatar.textContent = isAI ? "AR" : "YOU";
 
   const bubble = document.createElement("div");
   bubble.className = "message-bubble";
@@ -1106,7 +1106,7 @@ function appendTyping() {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const phases = [
     "Initializing intelligence graph…",
@@ -1131,7 +1131,7 @@ function appendTyping() {
           </svg>
           <div class="thinking-orb-inner"></div>
         </div>
-        <span class="thinking-title-shimmer">OsintGpt is thinking…</span>
+        <span class="thinking-title-shimmer">Argus is thinking…</span>
       </div>
       <div class="thinking-right-meta">
         <div class="thinking-waveform" aria-hidden="true">
@@ -1194,7 +1194,7 @@ function appendErrorMessage(text) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const bubble = document.createElement("div");
   bubble.className = "message-bubble";
@@ -1213,7 +1213,7 @@ function appendClueCard(clues, rejected) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "clue-card";
@@ -1244,7 +1244,7 @@ function appendPlanCard(plan) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "plan-card";
@@ -1400,7 +1400,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const scannerId = "scanner-" + Date.now();
   const card = document.createElement("div");
@@ -1706,7 +1706,7 @@ function appendOsintgramHubCard(hubData) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "osintgram-hub-card";
@@ -1785,7 +1785,7 @@ function upsertActivityCard(activities) {
 
     const avatar = document.createElement("div");
     avatar.className = "message-avatar ai-avatar";
-    avatar.textContent = "OG";
+    avatar.textContent = "AR";
 
     card = document.createElement("div");
     card.className = "activity-card";
@@ -1839,7 +1839,7 @@ function appendReportCard(report) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "report-card";
@@ -2022,7 +2022,7 @@ function appendMediaForensicsCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "media-forensics-card";
@@ -2202,7 +2202,7 @@ function appendSocialGraphCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "social-graph-card";
@@ -2270,7 +2270,7 @@ function appendInterestCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "interest-profile-card";
@@ -2329,7 +2329,7 @@ function appendEngagementCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "engagement-intelligence-card";
@@ -2570,7 +2570,7 @@ function appendChronoTimelineCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "chrono-timeline-card";
@@ -2698,7 +2698,7 @@ function appendStoryHighlightsCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "highlights-intelligence-card";
@@ -3893,7 +3893,7 @@ function appendRecoveryTelemetryCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "recovery-intelligence-card";
@@ -4077,7 +4077,7 @@ function appendHandleMutationCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "handle-mutation-card";
@@ -4157,7 +4157,7 @@ function appendFacialBiometricCard(data) {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "OG";
+  avatar.textContent = "AR";
 
   const card = document.createElement("div");
   card.className = "facial-biometric-card";

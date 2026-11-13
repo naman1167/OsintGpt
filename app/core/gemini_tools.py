@@ -614,7 +614,10 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
                 country = str(nf.get("country_code") or country)
 
             if not isinstance(pi_out, Exception):
-                for ev in pi_out.evidence_items:
+                if hasattr(pi_out, "raw_payload") and isinstance(pi_out.raw_payload, dict):
+                    carrier = pi_out.raw_payload.get("carrier") or carrier
+                    region = pi_out.raw_payload.get("circle") or pi_out.raw_payload.get("region") or region
+                for ev in getattr(pi_out, "evidence_items", []):
                     leads.append({
                         "title": ev.title,
                         "url": ev.source_url,
@@ -633,6 +636,7 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
                 "e164": e164,
                 "carrier": carrier,
                 "region_circle": region,
+                "circle": region,
                 "country": country,
                 "whatsapp_status": whatsapp_status,
                 "whatsapp_endpoint": wa_link,

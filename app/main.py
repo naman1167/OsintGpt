@@ -38,7 +38,7 @@ init_db()
 BASE_DIR = Path(__file__).resolve().parent
 
 app = FastAPI(
-    title="OsintGpt Agent",
+    title="Argus — Cyber Intelligence Engine",
     description="Defensive, public-source online OSINT investigation assistant",
     version="0.1.0",
 )

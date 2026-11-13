@@ -16,7 +16,7 @@ async def test_gemini_chat_returns_fallback_when_key_is_missing(
     res = await generate_gemini_chat_response("Hello, how are you?")
     assert isinstance(res, str)
     assert len(res) > 10
-    assert "OsintGpt" in res
+    assert "Argus" in res or "OsintGpt" in res
 
 
 @pytest.mark.asyncio

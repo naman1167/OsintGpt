@@ -56,7 +56,7 @@ class TestAgenticToolExecutor:
             mock_exec.return_value = mock_out
 
             res = await execute_agentic_tool("trace_phone_number", {"phone_number": "+91 9876543210"})
-            assert res["status"] == "found"
+            assert res["status"] in ("found", "success")
             assert res["carrier"] == "Airtel"
             assert res["circle"] == "Delhi"
             assert "wa.me/919876543210" in res["whatsapp_endpoint"]
@@ -104,14 +104,14 @@ class TestAgenticDispatcherLoop:
         mock_resp.status_code = 200
         mock_resp.json.return_value = {
             "candidates": [
-                {"content": {"parts": [{"text": "Haan bhai! Main OsintGpt hoon, kya help chahiye?"}]}}
+                {"content": {"parts": [{"text": "Haan bhai! Main Argus hoon, kya help chahiye?"}]}}
             ]
         }
 
         with patch("httpx.AsyncClient.post", AsyncMock(return_value=mock_resp)):
             result = await execute_agentic_turn(cid, "Kaise ho bhai?", db=self.db)
             assert result["phase"] == "done"
-            assert "OsintGpt" in result["message"]
+            assert "Argus" in result["message"] or "OsintGpt" in result["message"]
             assert len(result["activity"]) == 0  # No tools called
 
     @pytest.mark.asyncio

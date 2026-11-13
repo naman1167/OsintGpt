@@ -903,7 +903,7 @@ def generate_html_dossier(case: Case, custom_markdown: str | None = None) -> str
     <div class="dossier-header-bar">
       <div>
         <span class="dossier-badge">OSINT Intelligence Dossier</span>
-        <div style="font-size:0.8rem;color:var(--text-muted);font-family:var(--font-mono);margin-top:0.3rem;">Case ID: #{case.id} &nbsp;|&nbsp; Generated via OsintGpt Engine</div>
+        <div style="font-size:0.8rem;color:var(--text-muted);font-family:var(--font-mono);margin-top:0.3rem;">Case ID: #{case.id} &nbsp;|&nbsp; Generated via Argus Engine</div>
       </div>
       <button class="btn-print" onclick="window.print()">
         <span>🖨️</span> Print Dossier (PDF)

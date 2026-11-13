@@ -1,6 +1,6 @@
-# FraudTrace OSINT Agent
+# Argus — Cyber Intelligence & OSINT Reconnaissance Engine
 
-FraudTrace OSINT Agent is a defensive, local-first OSINT case tool for investigating online fraud, impostor accounts, and scams. It enforces human verification, query budgets, privacy protections, and strictly grounded factual reporting.
+Argus is an all-seeing, defensive cyber intelligence and digital footprint reconnaissance platform for investigating fraud, threat networks, impostor identities, and multi-vector selectors (Phone, Email, Handles, Biometrics, Crypto, and Infrastructure). It enforces multi-tenant workspace isolation, sliding-window rate limiting, and publication-grade dossier compilation.
 
 ---
 
