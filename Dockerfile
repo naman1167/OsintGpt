@@ -1,4 +1,4 @@
-# Production Dockerfile for OsintGpt
+# Production Dockerfile for Argus
 FROM python:3.13-slim AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -21,17 +21,17 @@ RUN groupadd -g 1000 osintgpt && \
 WORKDIR /app
 
 # Install synced Python dependencies first for clean build layer caching
-COPY pyproject.toml requirements.txt ./
+COPY requirements.txt ./
 RUN pip install --no-cache-dir --upgrade pip && \
-    pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir --no-deps .
+    pip install --no-cache-dir -r requirements.txt
 
-# Copy application source code and knowledge base
+# Copy application source code, knowledge base, and configs
 COPY app/ app/
 COPY knowledge/ knowledge/
+COPY pyproject.toml README.md ./
 
-# Prepare persistent data directory with non-root ownership
-RUN mkdir -p /app/data && chown -R osintgpt:osintgpt /app
+# Prepare persistent data and tools directory with non-root ownership
+RUN mkdir -p /app/data /app/tools && chown -R osintgpt:osintgpt /app
 
 USER osintgpt
 
