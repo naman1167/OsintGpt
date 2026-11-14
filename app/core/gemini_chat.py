@@ -44,9 +44,9 @@ CRITICAL INSTRUCTIONS:
 3. If it is an INVESTIGATION REQUEST:
    - "is_investigation": true
    - Extract ALL distinct entities into the "entities" list without dropping any:
-     - Phone numbers (e.g. +91 9876543210, 9876543210): type "phone" (strictly telecommunications, carrier, circle, WhatsApp)
+     - Phone numbers (e.g. +1-202-555-0143, +91 9800000000): type "phone" (strictly telecommunications, carrier, circle, WhatsApp)
      - Email addresses (e.g. user@gmail.com): type "email" (strictly email OSINT, Holehe 120+ platforms, breaches)
-     - Usernames / Handles (e.g. @namansethiiii, namansethiiii, user "johndoe"): type "username", platform null (strictly social profiles across 750+ platforms, code repos, variations)
+     - Usernames / Handles (e.g. @johndoe_sec, johndoe_sec, user "johndoe"): type "username", platform null (strictly social profiles across 750+ platforms, code repos, variations)
      - Instagram handles ONLY when user explicitly specifies Instagram: type "username", platform "instagram"
      - UPI / VPA IDs (e.g. fraud@okhdfc, user@paytm): type "upi"
      - Domains / Websites / URLs: type "domain" or "url"
@@ -115,7 +115,7 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
     """
     Intelligent local rule-based extractor when Gemini API is unreachable or rate-limited.
     Extracts ALL entities (phones, emails, usernames, domains, upi, crypto) into a consolidated list,
-    and accurately classifies single-token usernames (e.g. 'namansethiiii') without discarding them.
+    and accurately classifies single-token usernames (e.g. 'johndoe_sec') without discarding them.
     """
     text = message.strip()
     lower = text.lower()
@@ -207,7 +207,7 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
             seen_values.add(clean_h)
             entities.append({"type": "username", "value": clean_h, "platform": None})
 
-    # 8. Single-token implicit username (e.g. 'namansethiiii', 'john_doe')
+    # 8. Single-token implicit username (e.g. 'johndoe_sec', 'john_doe')
     # If no other entities were found and text is a single 3-32 character alphanumeric/underscore token
     if not entities:
         single_token = text.strip().lstrip("@")
@@ -257,10 +257,10 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
             "conversational_reply": (
                 "Haan bhai! Main **Argus** hoon, aapka personal OSINT aur cyber intelligence assistant.\n\n"
                 "Aap mujhse normal baat kar sakte ho, ya koi bhi clue de sakte ho:\n"
-                "- 📱 **Phone number** (e.g. `+91 9876543210`)\n"
+                "- 📱 **Phone number** (e.g. `+1-202-555-0143`)\n"
                 "- 💳 **UPI / VPA ID** (e.g. `fraud@okaxis`)\n"
-                "- 👤 **Username / Handle** (e.g. `namansethiiii`)\n"
-                "- 📸 **Instagram profile** (e.g. `instagram namansethiiii`)\n"
+                "- 👤 **Username / Handle** (e.g. `johndoe_sec`)\n"
+                "- 📸 **Instagram profile** (e.g. `instagram johndoe_sec`)\n"
                 "- 🌐 **Domain ya URL** (e.g. `fake-bank.com`)\n"
                 "- ✉️ **Email address** (e.g. `user@gmail.com`)\n"
                 "- 🪙 **Crypto wallet** (BTC, ETH)\n\n"

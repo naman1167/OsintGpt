@@ -86,7 +86,7 @@ class HoleheAdapter(OSINTToolProvider):
     async def execute(self, tool_input: OSINTToolInput) -> OSINTToolOutput:
         raw_email = tool_input.value.strip()
 
-        # Handle candidate without domain (e.g. "namansethi1167")
+        # Handle candidate without domain (e.g. "target_user")
         if "@" not in raw_email:
             raw_email = f"{raw_email}@gmail.com"
 

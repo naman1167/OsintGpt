@@ -3818,7 +3818,11 @@ async function triggerCrossCorrelation() {
     return;
   }
 
-  const currentTarget = State.currentTargetValue ? State.currentTargetValue.replace(/^@/, "") : "swaraj_wattamwar1";
+  const currentTarget = State.currentTargetValue ? State.currentTargetValue.replace(/^@/, "") : "";
+  if (!currentTarget) {
+    alert("Please select or specify a primary target first.");
+    return;
+  }
 
   resBox.style.display = "block";
   resBox.innerHTML = `Analyzing cross-correlation between <b>@${escapeHtml(currentTarget)}</b> and <b>@${escapeHtml(companion)}</b>...`;

@@ -641,7 +641,7 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
 
     # F. Direct identifier fallback
     # If no clues were extracted, but the message consists of an isolated username handle
-    # (e.g. "namansethiiii", "check namansethiiii", "@namansethiiii")
+    # (e.g. "target_user", "check target_user", "@target_user")
     if not clues:
         cleaned = re.sub(
             r"^(?:find|search|lookup|investigate|check|target|who is|trace)\s+",
@@ -907,7 +907,7 @@ def build_investigation_plan(
             cap_email = TOOL_CAPABILITIES.get("email_permutation")
             if cap_email and step_num <= effective_budget:
                 # Generate a display name guess from the username
-                # e.g. namansethiiii → Naman Sethi (heuristic split)
+                # e.g. target_user → Target User (heuristic split)
                 import re as _re
                 base = _re.sub(r"(.)\1{2,}", r"\1", c_val)  # collapse repeated chars
                 name_guess = " ".join(
@@ -1655,7 +1655,7 @@ async def execute_chat_agent_loop(
                 raw_email = current_step.raw_input
                 if "@" in raw_email:
                     email_prefix = raw_email.split("@")[0].strip()
-                    # Generate clean base handle without trailing numbers (e.g. namansethi1167 -> namansethi)
+                    # Generate clean base handle without trailing numbers (e.g. target_user123 -> target_user)
                     import re as _re_chain
                     clean_prefix = _re_chain.sub(r"\d+$", "", email_prefix).strip("._-")
                     candidate_handles = {email_prefix}

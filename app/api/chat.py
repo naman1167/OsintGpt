@@ -530,7 +530,7 @@ async def start_conversation(
         reply_msg = (
             f"✅ **Instagram Session Connected Successfully!**\n\n"
             f"Session token ({init_session[:8]}...) `.env` mein persist ho gaya hai. "
-            f"Ab aap koi bhi Instagram handle share karein (e.g. `check @namansethiiii`) aur main unke saare following accounts aur interests extract kar dunga."
+            f"Ab aap koi bhi Instagram handle share karein (e.g. `check @target_user`) aur main unke saare following accounts aur interests extract kar dunga."
         )
         msg_repo.add_message(state.conversation_id, "ai", reply_msg)
         state.status = "done"
@@ -748,7 +748,7 @@ async def send_user_message(
             ai_msg = (
                 f"✅ **Instagram Session Connected Successfully!**\n\n"
                 f"Session token ({extracted_session[:8]}...) `.env` mein persist ho gaya hai. "
-                f"Ab aap koi bhi Instagram handle share karein (e.g. `check @namansethiiii`) aur main unke saare following accounts aur interests extract kar dunga."
+                f"Ab aap koi bhi Instagram handle share karein (e.g. `check @target_user`) aur main unke saare following accounts aur interests extract kar dunga."
             )
             msg_repo.add_message(conversation_id, "ai", ai_msg)
             res = _build_state_response(state, message=ai_msg)
@@ -826,7 +826,7 @@ async def send_user_message(
             if m:
                 target_username = m.group(1)
         if not target_username:
-            target_username = "swaraj_wattamwar1"
+            target_username = "target_user"
 
         from app.core.instagram_chrono_locator import fetch_public_chrono_timeline
         chrono_res = await fetch_public_chrono_timeline(target_username, limit=12)
@@ -909,7 +909,7 @@ async def send_user_message(
                         break
 
         if not target_username:
-            target_username = "namansethiiii"
+            target_username = "target_user"
 
         # Check if user provided an explicit mask string in the message
         m_mask = re.search(r"\b([a-zA-Z0-9_\.\*]{2,}@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)\b", req.content)
@@ -969,14 +969,10 @@ async def send_user_message(
                     break
 
         if not target_username:
-            target_username = "namansethiiii"
+            target_username = "target_user"
 
         # Try to infer target full name
         target_name = None
-        if "naman" in target_username.lower() or "namansethi" in target_username.lower():
-            target_name = "Naman Sethi"
-        elif "swaraj" in target_username.lower():
-            target_name = "Swaraj Wattamwar"
 
         known_hints = [c.raw_value for c in state.extracted_clues if c.safe_to_process]
 
@@ -1017,7 +1013,7 @@ async def send_user_message(
         if m_msg:
             target_username = m_msg.group(1)
         if not target_username:
-            target_username = "namansethiiii"
+            target_username = "target_user"
 
         # Extract URLs if present in prompt
         found_urls = re.findall(r"https?://[^\s<>\"']+", req.content)

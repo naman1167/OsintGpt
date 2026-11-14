@@ -5,10 +5,10 @@ Generates systematic username variations from a base handle and checks each
 against a platform allowlist using async HTTP status checks.
 
 Variants generated:
-  - Trailing-filler removal (namansethiiii → namansethiii, namansethi)
-  - Underscore / dot insertion (naman_sethi, naman.sethi)
+  - Trailing-filler removal (johnsmithhhh → johnsmithhh, johnsmith)
+  - Underscore / dot insertion (john_smith, john.smith)
   - Common suffix patterns (_official, ._., ._, 1, 01, 98)
-  - Camel-case split detection (NamanSethi → namansethi)
+  - Camel-case split detection (JohnSmith → johnsmith)
 
 SAFETY:
   - Zero login automation, zero private profile access
@@ -77,7 +77,7 @@ def _generate_variants(username: str) -> list[str]:
             variants.append(v)
 
     # 1. Remove trailing repeated characters iteratively
-    # e.g. namansethiiii → namansethiii → namansethi
+    # e.g. johnsmithhhh → johnsmithhh → johnsmith
     stripped = username
     while True:
         m = re.match(r"^(.+?)(.)\2+$", stripped)
@@ -88,7 +88,7 @@ def _generate_variants(username: str) -> list[str]:
             break
 
     # 2. Detect a name split point (camelCase or where lowercase meets uppercase)
-    # e.g. NamanSethi → naman_sethi, naman.sethi
+    # e.g. JohnSmith → john_smith, john.smith
     split_point = re.search(r"([a-z])([A-Z])", username)
     if not split_point:
         # Try splitting at the natural midpoint if length > 6 and no digits
@@ -104,7 +104,7 @@ def _generate_variants(username: str) -> list[str]:
         _add(left + "." + right)
         _add(left + right)
 
-    # 3. Attempt to split on digit boundary (namansethi98 → namansethi)
+    # 3. Attempt to split on digit boundary (johnsmith98 → johnsmith)
     no_suffix = re.sub(r"\d+$", "", stripped or username).lower()
     if no_suffix != username.lower():
         _add(no_suffix)

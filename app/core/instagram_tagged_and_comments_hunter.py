@@ -322,9 +322,6 @@ async def mine_target_comments_and_conversations(
     if target_full_name:
         for fn_token in re.findall(r"[a-zA-Z]{3,}", target_full_name):
             candidate_names.add(fn_token.lower())
-    for chunk in ["naman", "sethi", "swaraj", "wattamwar"]:
-        if chunk in clean_target:
-            candidate_names.add(chunk)
 
     # 1. Build deduplicated list of candidate accounts to probe
     raw_candidates: list[str] = []

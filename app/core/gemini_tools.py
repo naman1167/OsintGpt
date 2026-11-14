@@ -155,7 +155,7 @@ def get_agentic_function_declarations() -> list[dict[str, Any]]:
                 "properties": {
                     "phone_number": {
                         "type": "STRING",
-                        "description": "The target phone number with country code (e.g. +91 9876543210 or 9876543210).",
+                        "description": "The target phone number with country code (e.g. +1 202-555-0143 or +91 9800000000).",
                     },
                 },
                 "required": ["phone_number"],
@@ -406,7 +406,7 @@ def get_agentic_function_declarations() -> list[dict[str, Any]]:
                 "properties": {
                     "root_handle": {
                         "type": "STRING",
-                        "description": "Base target handle/username (e.g. namansethiiii).",
+                        "description": "Base target handle/username (e.g. target_user).",
                     },
                     "full_name": {
                         "type": "STRING",
@@ -442,7 +442,7 @@ def get_agentic_function_declarations() -> list[dict[str, Any]]:
                     },
                     "candidate_label": {
                         "type": "STRING",
-                        "description": "Human-readable label for the candidate profile (e.g. 'Twitter @namansethi_').",
+                        "description": "Human-readable label for the candidate profile (e.g. 'Twitter @target_user').",
                     },
                     "target_username": {
                         "type": "STRING",

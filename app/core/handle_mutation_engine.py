@@ -145,7 +145,7 @@ def generate_handle_mutations(
                     "confidence": confidence,
                 })
 
-    # 1. Base reductions (remove repeated trailing letters, e.g. namansethiiii -> namansethi)
+    # 1. Base reductions (remove repeated trailing letters, e.g. target_user_999 -> target_user)
     trimmed_trailing = re.sub(r"(.)\1{2,}$", r"\1", clean_un)
     if trimmed_trailing != clean_un:
         add_mut(trimmed_trailing, "Stripped Trailing Repeated Characters", 95)
