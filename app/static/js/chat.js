@@ -3307,9 +3307,26 @@ async function selectConversation(convId) {
   try {
     // 1. Fetch historical messages
     const histRes = await fetch(`/api/chat/conversations/${convId}/history`);
-    if (histRes.ok) {
-      const histData = await histRes.json();
-      const messages = histData.messages || [];
+    if (!histRes.ok) {
+      if (histRes.status === 404) {
+        // Conversation was deleted or doesn't exist — fallback to fresh welcome view
+        console.warn(`Conversation ${convId} not found (404). Falling back to fresh state.`);
+        State.conversationId = null;
+        try {
+          window.history.replaceState(null, "", "/chat");
+        } catch (_) {}
+        if (Dom.welcomeState) Dom.welcomeState.style.display = "";
+        setStatus("ready", "READY");
+        return;
+      }
+      throw new Error(`Server returned status ${histRes.status}`);
+    }
+
+    const histData = await histRes.json();
+    const messages = histData.messages || [];
+    if (messages.length === 0) {
+      if (Dom.welcomeState) Dom.welcomeState.style.display = "";
+    } else {
       messages.forEach(m => {
         appendMessage(m.role || "user", m.content || "");
       });
@@ -3324,7 +3341,12 @@ async function selectConversation(convId) {
     setStatus("ready", "READY");
   } catch (err) {
     console.error("Failed to restore conversation:", err);
-    setStatus("error", "RESTORE FAILED");
+    State.conversationId = null;
+    try {
+      window.history.replaceState(null, "", "/chat");
+    } catch (_) {}
+    if (Dom.welcomeState) Dom.welcomeState.style.display = "";
+    setStatus("ready", "READY");
   }
 }
 
