@@ -1,6 +1,6 @@
 import datetime
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 class TargetInputCreate(BaseModel):
@@ -19,8 +19,7 @@ class TargetInputResponse(BaseModel):
     sha256: str
     created_at: datetime.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class ToolRunResponse(BaseModel):
@@ -34,8 +33,7 @@ class ToolRunResponse(BaseModel):
     query_count: int
     error_code: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class EvidenceResponse(BaseModel):
@@ -55,8 +53,7 @@ class EvidenceResponse(BaseModel):
     confidence: str
     verification_status: str
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class RelationshipCreate(BaseModel):
@@ -77,8 +74,7 @@ class RelationshipResponse(BaseModel):
     confidence: str
     human_verified: bool
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class CaseCreate(BaseModel):
@@ -106,8 +102,7 @@ class CaseResponse(BaseModel):
     evidence: list[EvidenceResponse] = []
     relationships: list[RelationshipResponse] = []
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class AuditLogResponse(BaseModel):
@@ -116,8 +111,7 @@ class AuditLogResponse(BaseModel):
     action: str
     details: str | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class EnrichmentRequest(BaseModel):
@@ -176,8 +170,7 @@ class BranchResponse(BaseModel):
     started_at: datetime.datetime | None = None
     completed_at: datetime.datetime | None = None
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class BranchActionRequest(BaseModel):
