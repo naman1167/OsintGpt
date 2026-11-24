@@ -32,12 +32,11 @@ from app.storage.repositories import message_repository as msg_repo
 logger = logging.getLogger(__name__)
 
 AGENTIC_MODELS = [
-    "gemini-flash-lite-latest",
-    "gemini-3.1-flash-lite",
-    "gemini-3.8-flash",
-    "gemini-3.5-flash",
+    "gemini-2.5-flash",
     "gemini-flash-latest",
-    "gemini-3-flash-preview",
+    "gemini-flash-lite-latest",
+    "gemini-2.5-flash-lite",
+    "gemini-2.5-pro",
 ]
 
 AGENTIC_SYSTEM_INSTRUCTION = """You are Argus, an elite AI-powered conversational OSINT investigator and digital intelligence analyst.
@@ -259,6 +258,45 @@ def _format_tool_label(tool_name: str) -> str:
     return labels.get(tool_name, tool_name.replace("_", " ").title())
 
 
+def extract_target_handle(text: str) -> str | None:
+    """Reliably extracts a target Instagram username handle from natural language text."""
+    if not text:
+        return None
+    STOPWORDS = {
+        "hey", "hi", "hello", "bhai", "bhaii", "bro", "this", "that", "the", "is",
+        "are", "was", "were", "find", "all", "post", "posts", "where", "here",
+        "tagged", "hua", "ha", "hai", "and", "aur", "jaha", "jahha", "pe", "isne",
+        "iske", "iska", "comment", "comments", "kiya", "ah", "following", "followers",
+        "se", "interest", "interests", "nikal", "de", "ke", "sun", "sunna", "masked",
+        "email", "phone", "number", "niakl", "karo", "karna", "please", "check",
+        "user", "username", "handle", "account", "profile", "target", "instagram",
+        "insta", "isntagram", "twitter", "facebook", "tiktok", "github", "test",
+        "yes", "no", "ok", "okay", "tell", "details", "info", "view", "inspect", "get",
+    }
+    # 1. Explicit @mention
+    for m in re.findall(r"@([a-zA-Z0-9_\.]{3,32})", text):
+        if m.lower() not in STOPWORDS:
+            return m
+    # 2. <handle> is the instagram username / <handle> is the username
+    for m in re.findall(r"\b([a-zA-Z0-9_\.]{3,32})\s*(?:is\s*(?:the\s*)?(?:instagram|insta)?\s*(?:username|handle|account|user|profile))", text, re.I):
+        if m.lower() not in STOPWORDS:
+            return m
+    # 3. instagram username is <handle>
+    for m in re.findall(r"(?:(?:instagram|insta|target|username|handle|account|user|profile)\s*(?:is|[:=\-\s]))\s*@?([a-zA-Z0-9_\.]{3,32})", text, re.I):
+        if m.lower() not in STOPWORDS:
+            return m
+    # 4. Standalone line with valid handle format
+    for line in text.splitlines():
+        clean = line.strip().lstrip("@")
+        if re.match(r"^[a-zA-Z0-9_\.]{3,32}$", clean) and clean.lower() not in STOPWORDS:
+            return clean
+    # 5. Token with underscore or digits
+    for token in re.findall(r"\b[a-zA-Z0-9_\.]{3,32}\b", text):
+        if ("_" in token or any(c.isdigit() for c in token)) and token.lower() not in STOPWORDS:
+            return token
+    return None
+
+
 async def execute_agentic_turn(
     conversation_id: str,
     user_message: str,
@@ -321,7 +359,17 @@ async def execute_agentic_turn(
     last_bio_text: str = ""
     last_following_count: int | None = None
     last_follower_count: int | None = None
+    recovery_payload: dict[str, Any] | None = None
 
+    # Pre-extract target handle from current message or past conversation
+    target_from_msg = extract_target_handle(user_message)
+    if not target_from_msg and conv:
+        init_m = conv.get("initial_message", "") if isinstance(conv, dict) else getattr(conv, "initial_message", "")
+        target_from_msg = extract_target_handle(init_m)
+    if target_from_msg:
+        last_target_username = target_from_msg
+
+    msg_low = user_message.lower()
     final_ai_reply: str = ""
     current_hop = 0
 
@@ -375,7 +423,94 @@ async def execute_agentic_turn(
 
         # If no model responded (offline / rate limit fallback)
         if not model_parts:
-            logger.warning("Gemini models unavailable for agentic loop; falling back to direct synthesis.")
+            logger.warning("Gemini models unavailable for agentic loop; running deterministic OSINT probes.")
+            if last_target_username:
+                # 1. Profile / info
+                try:
+                    p_res = await execute_agentic_tool("inspect_instagram_account", {"username": last_target_username, "action": "info"})
+                    if p_res.get("status") == "success":
+                        last_profile_pic = p_res.get("profile_pic_url") or ""
+                        last_bio_text = p_res.get("biography") or ""
+                        last_following_count = p_res.get("following_count")
+                        last_follower_count = p_res.get("follower_count")
+                        if "inspect_instagram_account" not in executed_tools:
+                            executed_tools.append("inspect_instagram_account")
+                            activity_log.append({
+                                "label": f"Public Profile Recon: @{last_target_username}",
+                                "step": "Executing: inspect_instagram_account",
+                                "tool": "inspect_instagram_account",
+                                "status": "complete",
+                                "badge": "SUCCESS",
+                                "detail": f"Followers: {last_follower_count:,} | Following: {last_following_count:,}",
+                            })
+                except Exception as ex:
+                    logger.debug(f"Direct inspect failed: {ex}")
+
+                # 2. Tagged posts & comments if requested
+                if any(k in msg_low for k in ("tagged", "tag", "comment", "comments", "post", "posts", "jahha", "jaha")):
+                    try:
+                        eng_res = await execute_agentic_tool("get_instagram_engagement", {"username": last_target_username})
+                        engagement_payload = eng_res
+                        if "get_instagram_engagement" not in executed_tools:
+                            executed_tools.append("get_instagram_engagement")
+                            activity_log.append({
+                                "label": "Audit Tagged Photos & Collaborator Comments",
+                                "step": "Executing: get_instagram_engagement",
+                                "tool": "get_instagram_engagement",
+                                "status": "complete",
+                                "badge": "SUCCESS",
+                                "detail": f"Audited public tagged media & discussions for @{last_target_username}",
+                            })
+                    except Exception as ex:
+                        logger.debug(f"Direct engagement failed: {ex}")
+
+                # 3. Following interests if requested
+                if any(k in msg_low for k in ("following", "interest", "interests", "nikal", "pasand")):
+                    try:
+                        int_res = await execute_agentic_tool("infer_instagram_interests", {"username": last_target_username})
+                        interest_profile_payload = {
+                            "tool": "infer_instagram_interests",
+                            "status": "success",
+                            "username": last_target_username,
+                            "profile": int_res,
+                            "interests": int_res.get("interests", []),
+                            "top_interests": int_res.get("interests", []),
+                            "ai_summary": int_res.get("ai_summary"),
+                            "markdown": int_res.get("markdown", ""),
+                        }
+                        if "infer_instagram_interests" not in executed_tools:
+                            executed_tools.append("infer_instagram_interests")
+                            activity_log.append({
+                                "label": "Instagram Synthesized Interest & Persona Profiling",
+                                "step": "Executing: infer_instagram_interests",
+                                "tool": "infer_instagram_interests",
+                                "status": "complete",
+                                "badge": "SUCCESS",
+                                "detail": f"Classified interest domains for @{last_target_username}",
+                            })
+                    except Exception as ex:
+                        logger.debug(f"Direct interests failed: {ex}")
+
+                # 4. Password Recovery & Masked Contacts if requested
+                if any(k in msg_low for k in ("masked", "recovery", "password reset", "unmask", "phone number", "email", "phone", "niakl", "contact")):
+                    try:
+                        m_mask = re.search(r"([a-zA-Z0-9_\.\*]*\*{1,}[a-zA-Z0-9_\.\*]*@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)", user_message)
+                        prov_mask = m_mask.group(1) if m_mask else None
+                        from app.core.instagram_recovery_hunter import probe_instagram_recovery
+                        rec_res = await probe_instagram_recovery(username=last_target_username, provided_mask=prov_mask)
+                        recovery_payload = rec_res
+                        if "probe_instagram_recovery" not in executed_tools:
+                            executed_tools.append("probe_instagram_recovery")
+                            activity_log.append({
+                                "label": "Instagram Password Recovery & Account Telemetry",
+                                "step": "Executing: probe_instagram_recovery",
+                                "tool": "probe_instagram_recovery",
+                                "status": "complete",
+                                "badge": "SUCCESS",
+                                "detail": f"Probed recovery endpoint for @{last_target_username}",
+                            })
+                    except Exception as ex:
+                        logger.debug(f"Direct recovery failed: {ex}")
             break
 
         # Check if model emitted functionCall(s)
@@ -559,6 +694,45 @@ async def execute_agentic_turn(
         except Exception as ex:
             logger.debug(f"Fallback interest profiling failed: {ex}")
 
+    # Fallback D: Password Recovery & Masked Contacts
+    if not recovery_payload and last_target_username and any(k in msg_low for k in ("masked", "recovery", "password reset", "unmask", "phone number", "email", "phone", "niakl", "contact", "guess", "guessed", "permutations")):
+        try:
+            m_mask = re.search(r"([a-zA-Z0-9_\.\*]*\*{1,}[a-zA-Z0-9_\.\*]*@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)", user_message)
+            prov_mask = m_mask.group(1) if m_mask else None
+            from app.core.instagram_recovery_hunter import probe_instagram_recovery
+            rec_res = await probe_instagram_recovery(username=last_target_username, provided_mask=prov_mask)
+            recovery_payload = rec_res
+            if "probe_instagram_recovery" not in executed_tools:
+                executed_tools.append("probe_instagram_recovery")
+                activity_log.append({
+                    "label": "Instagram Password Recovery & Account Telemetry",
+                    "step": "Executing: probe_instagram_recovery",
+                    "tool": "probe_instagram_recovery",
+                    "status": "complete",
+                    "badge": "SUCCESS",
+                    "detail": f"Probed recovery endpoint for @{last_target_username}",
+                })
+        except Exception as ex:
+            logger.debug(f"Fallback recovery failed: {ex}")
+
+    # Fallback E: Tagged posts & Comments
+    if not engagement_payload and last_target_username and any(k in msg_low for k in ("tagged", "tag", "comment", "comments", "post", "posts", "jahha", "jaha")):
+        try:
+            eng_res = await execute_agentic_tool("get_instagram_engagement", {"username": last_target_username})
+            engagement_payload = eng_res
+            if "get_instagram_engagement" not in executed_tools:
+                executed_tools.append("get_instagram_engagement")
+                activity_log.append({
+                    "label": "Audit Tagged Photos & Collaborator Comments",
+                    "step": "Executing: get_instagram_engagement",
+                    "tool": "get_instagram_engagement",
+                    "status": "complete",
+                    "badge": "SUCCESS",
+                    "detail": f"Audited public tagged media & discussions for @{last_target_username}",
+                })
+        except Exception as ex:
+            logger.debug(f"Fallback engagement failed: {ex}")
+
     # If previous reply claimed 0 highlights or no interest profile when data actually exists, clear it for fresh synthesis
     hl_count = (highlights_payload or {}).get("total_highlights", 0) or len((highlights_payload or {}).get("highlights", []))
     if highlights_payload and hl_count > 0:
@@ -623,11 +797,49 @@ async def execute_agentic_turn(
             except Exception:
                 pass
 
-        if not final_ai_reply:
-            final_ai_reply = (
-                "Investigation completed. Main targeted probes successfully executed. "
-                "See the telemetry activity log and intelligence cards above for full details."
-            )
+        if not final_ai_reply or "Investigation completed. Main targeted probes successfully executed" in final_ai_reply:
+            if executed_tools and last_target_username:
+                sections = [f"### 🕵️ Investigation Briefing: `@{last_target_username}`\n\nTarget handle par requested OSINT probes successfully execute ho gaye hain:"]
+
+                # 1. Tagged posts & comments
+                if engagement_payload:
+                    tot_tagged = engagement_payload.get("total_tagged_posts", 0)
+                    tot_comm = engagement_payload.get("total_comments_mined", 0)
+                    tagged_txt = "#### 🏷️ 1. Tagged Posts & Comments\n"
+                    if tot_tagged > 0:
+                        tagged_txt += f"- **Tagged Posts:** {tot_tagged} public tagged posts detect huye hain.\n"
+                    else:
+                        tagged_txt += "- **Tagged Footprint:** Publicly discoverable tagged photos nahi mili (account ne tags hide/restricted rakhe hain).\n"
+                    if tot_comm > 0:
+                        tagged_txt += f"- **Comments Activity:** {tot_comm} comments identified across target's and companions' media.\n"
+                    else:
+                        tagged_txt += "- **Comments Activity:** Public comments stream par target ke direct comments logged nahi huye.\n"
+                    sections.append(tagged_txt)
+
+                # 2. Interests from following/bio
+                if interest_profile_payload:
+                    int_list = interest_profile_payload.get("interests") or (interest_profile_payload.get("profile") or {}).get("interests", [])
+                    if int_list:
+                        bullets = "\n".join(f"*   **{it}**" for it in int_list[:6])
+                        sections.append(f"#### 🎯 2. Inferred Persona & Interests\n{bullets}\n")
+
+                # 3. Masked Email & Phone Recovery
+                if recovery_payload:
+                    rec_md = recovery_payload.get("markdown", "")
+                    if rec_md:
+                        sections.append(f"#### 🔐 3. Password Recovery & Masked Contacts\n\n{rec_md}\n")
+
+                # 4. Highlights
+                if highlights_payload and (highlights_payload.get("total_highlights", 0) > 0 or highlights_payload.get("highlights")):
+                    h_cnt = highlights_payload.get("total_highlights", len(highlights_payload.get("highlights", [])))
+                    sections.append(f"#### 🌟 4. Story Highlights & Lifestyle\n- Detected **{h_cnt}** public story highlights.\n")
+
+                final_ai_reply = "\n\n---\n\n".join(sections)
+            else:
+                final_ai_reply = (
+                    "Investigation completed. Main targeted probes successfully executed. "
+                    "See the telemetry activity log and intelligence cards above for full details."
+                )
 
     # Ensure inferred interests are explicitly rendered in final_ai_reply if available
     if interest_profile_payload:
@@ -840,4 +1052,5 @@ async def execute_agentic_turn(
         "highlights": highlights_payload,
         "platform_pivot": platform_pivot_payload,
         "financial_identifiers": financial_payload,
+        "recovery_telemetry": recovery_payload,
     }

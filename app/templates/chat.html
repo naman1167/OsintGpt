@@ -1751,12 +1751,20 @@
 
   function escapeHtml(str) {
     if (str === null || str === undefined) return '';
-    if (typeof str !== 'string') {
-      if (typeof str === 'object') {
-        try { str = JSON.stringify(str); } catch (_) { str = String(str); }
-      } else {
-        str = String(str);
+    try {
+      if (typeof str !== 'string') {
+        if (typeof str === 'object') {
+          const json = JSON.stringify(str);
+          str = typeof json === 'string' ? json : String(str);
+        } else {
+          str = String(str);
+        }
       }
+    } catch (_) {
+      str = String(str || '');
+    }
+    if (typeof str !== 'string') {
+      str = String(str || '');
     }
     return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
   }

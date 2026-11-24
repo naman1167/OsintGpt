@@ -452,6 +452,28 @@ def get_agentic_function_declarations() -> list[dict[str, Any]]:
                 "required": ["reference_image", "candidate_image"],
             },
         },
+        {
+            "name": "probe_instagram_recovery",
+            "description": (
+                "Probes Instagram's password recovery gateway to extract masked email and phone artifacts, "
+                "or mathematically unmasks provided email masks (e.g. s******1@gmail.com) by generating grounded "
+                "permutations and cross-verifying active accounts via Holehe."
+            ),
+            "parameters": {
+                "type": "OBJECT",
+                "properties": {
+                    "username": {
+                        "type": "STRING",
+                        "description": "Instagram username handle without @ symbol.",
+                    },
+                    "provided_mask": {
+                        "type": "STRING",
+                        "description": "Optional obfuscated email mask if user provided one (e.g. s******1@gmail.com).",
+                    },
+                },
+                "required": ["username"],
+            },
+        },
     ]
 
 
@@ -932,6 +954,12 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
                 candidate_label=label,
                 target_username=target_un,
             )
+
+        elif tool_name in ("probe_instagram_recovery", "unmask_instagram_contacts"):
+            username = str(args.get("username", "")).strip().lstrip("@")
+            prov_mask = args.get("provided_mask") or args.get("mask")
+            from app.core.instagram_recovery_hunter import probe_instagram_recovery
+            return await probe_instagram_recovery(username=username, provided_mask=prov_mask)
 
         else:
             return {"tool": tool_name, "status": "error", "error": f"Tool '{tool_name}' not recognized."}

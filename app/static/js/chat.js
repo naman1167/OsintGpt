@@ -2934,16 +2934,20 @@ function formatBytes(bytes) {
 
 function escapeHtml(str) {
   if (str === null || str === undefined) return "";
-  if (typeof str !== "string") {
-    if (typeof str === "object") {
-      try {
-        str = JSON.stringify(str);
-      } catch (_) {
+  try {
+    if (typeof str !== "string") {
+      if (typeof str === "object") {
+        const json = JSON.stringify(str);
+        str = typeof json === "string" ? json : String(str);
+      } else {
         str = String(str);
       }
-    } else {
-      str = String(str);
     }
+  } catch (_) {
+    str = String(str || "");
+  }
+  if (typeof str !== "string") {
+    str = String(str || "");
   }
   return str
     .replace(/&/g, "&amp;")
@@ -3035,7 +3039,7 @@ function renderMarkdown(text) {
     }
   }
   if (!html) {
-    let s = escapeHtml(text);
+    let s = String(escapeHtml(text) || "");
     // Convert linked image [![Alt](img)](link)
     s = s.replace(/\[!\[([^\]]*)\]\((https?:\/\/[^\s)]+)\)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$3" target="_blank" rel="noopener noreferrer"><img src="$2" alt="$1" class="message-bubble-img" loading="lazy" referrerpolicy="no-referrer" onclick="openImageLightbox(\'$2\', \'$1\', \'\', \'$3\', {})" title="Click to enlarge"></a>');
     // Convert plain image ![Alt](img)

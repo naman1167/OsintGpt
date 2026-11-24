@@ -178,6 +178,11 @@ def _build_state_response(
             response["travel_routes"] = state.last_chrono_timeline["travel_routes"]
 
     # Check for Instagram clues to attach Osintgram Command Hub (strictly for Instagram)
+    INVALID_TARGETS = {
+        "hey", "hi", "hello", "bhai", "bhaii", "target", "target_user", "target_profile",
+        "find", "and", "the", "user", "username", "profile", "account", "handle", "instagram",
+        "insta", "isntagram", "test", "null", "undefined",
+    }
     ig_target = None
     all_clues = clues if clues is not None else state.extracted_clues
     is_ig_session = getattr(state, "primary_vector", "") == "instagram"
@@ -185,17 +190,28 @@ def _build_state_response(
     for c in all_clues:
         if c.type == "url" and "instagram.com" in c.raw_value:
             parts = [p for p in c.raw_value.split("instagram.com/")[-1].strip("/").split("/") if p]
-            if parts:
+            if parts and parts[0].lower() not in INVALID_TARGETS:
                 ig_target = parts[0]
                 break
         elif getattr(c, "platform", None) == "instagram" and c.safe_to_process:
-            ig_target = c.normalized_value or c.raw_value
-            break
+            val = (c.normalized_value or c.raw_value).lstrip("@").strip()
+            if val.lower() not in INVALID_TARGETS:
+                ig_target = val
+                break
         elif is_ig_session and c.type in ("username", "display_name") and c.safe_to_process:
-            ig_target = c.normalized_value or c.raw_value
-            break
+            val = (c.normalized_value or c.raw_value).lstrip("@").strip()
+            if val.lower() not in INVALID_TARGETS:
+                ig_target = val
+                break
 
-    if ig_target:
+    if not ig_target:
+        for c in all_clues:
+            val = (c.normalized_value or c.raw_value).lstrip("@").strip()
+            if val and val.lower() not in INVALID_TARGETS and len(val) >= 3 and not val.isdigit():
+                ig_target = val
+                break
+
+    if ig_target and ig_target.lower() not in INVALID_TARGETS:
         response["osintgram_hub"] = {
             "username": ig_target,
             "options": [
@@ -589,6 +605,15 @@ async def start_conversation(
         if agentic_res.get("financial_identifiers"):
             res["financial_identifiers"] = agentic_res["financial_identifiers"]
             state.last_financial_identifiers = agentic_res["financial_identifiers"]
+        if agentic_res.get("recovery_telemetry"):
+            res["recovery_telemetry"] = agentic_res["recovery_telemetry"]
+            state.last_recovery_telemetry = agentic_res["recovery_telemetry"]
+        if agentic_res.get("handle_mutations"):
+            res["handle_mutations"] = agentic_res["handle_mutations"]
+            state.last_handle_mutations = agentic_res["handle_mutations"]
+        if agentic_res.get("facial_biometrics"):
+            res["facial_biometrics"] = agentic_res["facial_biometrics"]
+            state.last_facial_biometrics = agentic_res["facial_biometrics"]
         return res
 
     # Case A: Casual conversation or greeting (no investigation requested)
@@ -1155,6 +1180,9 @@ async def send_user_message(
     if agentic_res.get("facial_biometrics"):
         res["facial_biometrics"] = agentic_res["facial_biometrics"]
         state.last_facial_biometrics = agentic_res["facial_biometrics"]
+    if agentic_res.get("recovery_telemetry"):
+        res["recovery_telemetry"] = agentic_res["recovery_telemetry"]
+        state.last_recovery_telemetry = agentic_res["recovery_telemetry"]
     return res
 
 

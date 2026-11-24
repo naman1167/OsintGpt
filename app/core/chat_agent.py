@@ -450,12 +450,14 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
         "help", "start", "stop", "cancel", "status", "hello", "clear",
         "report", "please", "thanks", "admin", "test", "investigate",
         "continue", "yes", "no", "ok", "okay", "run", "run the project",
-        "bhai", "sun", "sunna", "kya", "haal", "kaise", "kaisa", "bolo",
+        "bhai", "bhaii", "sun", "sunna", "kya", "haal", "kaise", "kaisa", "bolo",
         "batao", "yaar", "namaste", "pranam", "hey", "hi", "yo", "what",
         "tell", "explain", "features", "options", "menu", "check", "kar",
         "karo", "karna", "dekho", "kiska", "find", "search", "trace", "lookup",
         "who", "is", "profile", "account", "user", "target", "handle", "details",
-        "view", "inspect", "get", "info"
+        "view", "inspect", "get", "info", "and", "or", "the", "this", "that",
+        "isne", "iske", "iska", "post", "posts", "tagged", "comment", "comments",
+        "following", "followers", "interest", "interests", "masked", "number", "niakl"
     }
 
     COMMON_WEBMAIL_DOMAINS = {
@@ -466,6 +468,16 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
 
     # 2. Extract explicitly labelled clues (e.g. "Username: xyz", "Phone: +123456789")
     label_patterns = [
+        (
+            r"(?i)\b([a-zA-Z0-9_\.]{3,32})\s*(?:is\s*(?:the\s*)?(?:instagram|insta)\s*(?:username|handle|account|user|profile))",
+            "username",
+            "instagram",
+        ),
+        (
+            r"(?i)\b([a-zA-Z0-9_\.]{3,32})\s*(?:is\s*(?:the\s*)?(?:username|handle|account|user|profile))",
+            "username",
+            None,
+        ),
         (
             r"(?i)(?:target|username|handle|account|user|profile|suspect|identity)\s*(?:is|[:=\-\s])\s*@?([a-zA-Z0-9_.-]{3,32})",
             "username",
@@ -484,7 +496,7 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
         (r"(?i)phone\s*(?:number\s*(?:is)?|is|[:=\-\s])\s*([+\d\s().-]{7,20})", "phone", None),
         (r"(?i)(?:upi|vpa)\s*(?:id\s*(?:is)?|is|[:=\-\s])\s*([a-zA-Z0-9_.-]+@[a-zA-Z0-9-]+)", "upi", None),
         (r"(?i)email\s*(?:address\s*(?:is)?|is|[:=\-\s])\s*([a-zA-Z0-9_.+-]+@[a-zA-Z0-9-]+\.[a-zA-Z0-9-.]+)", "email", None),
-        (r"(?i)email\s*(?:address\s*(?:is)?|is|[:=\-\s])\s*([a-zA-Z0-9_.-]{3,32})(?![@a-zA-Z0-9])", "email_prefix", None),
+        (r"(?i)email\s*(?:address)?\s*[:=]\s*([a-zA-Z0-9_.-]{3,32})(?![@a-zA-Z0-9])", "email_prefix", None),
         (r"(?i)(?:domain|website)\s*(?:is|[:=\-\s])\s*([a-zA-Z0-9.-]+\.[a-zA-Z]{2,})", "domain", None),
         (r"(?i)url\s*(?:is|[:=\-\s])\s*(https?://[^\s]+)", "url", None),
         (r"(?i)(?:crypto|wallet|btc|eth)\s*(?:address\s*(?:is)?|is|[:=\-\s])\s*([a-zA-Z0-9]{26,42})", "crypto_address", None),
@@ -673,6 +685,25 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
                     rationale="Direct target handle input identified",
                 )
             )
+
+    # G. Line-by-line / token identifier extraction
+    # If text contains a handle like 'swaraj_wattamwar1' on its own line or with underscore/digits
+    if not any(c.type == "username" for c in clues):
+        for line in text.splitlines():
+            clean_l = line.strip().lstrip("@")
+            if re.match(r"^[a-zA-Z0-9_\.]{3,32}$", clean_l) and clean_l.lower() not in COMMON_STOPWORDS and clean_l.lower() not in seen_values:
+                seen_values.add(clean_l.lower())
+                c_plat = "instagram" if "instagram" in text.lower() or "insta" in text.lower() else None
+                clues.append(
+                    ExtractedClue(
+                        type="username",
+                        raw_value=clean_l,
+                        normalized_value=normalize_username(clean_l),
+                        platform=c_plat,
+                        rationale="Detected standalone handle token",
+                    )
+                )
+                break
 
     # Clean user objective
     objective = text.strip()

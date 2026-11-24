@@ -190,20 +190,75 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
             entities.append({"type": "crypto_address", "value": em, "platform": "ethereum"})
 
     # 6. Explicit Instagram handle request
+    STOPWORDS_AND_GREETINGS = {
+        "hey", "hi", "hello", "bhai", "bhaii", "bro", "this", "that", "the", "is",
+        "are", "was", "were", "find", "all", "post", "posts", "where", "here",
+        "tagged", "hua", "ha", "hai", "and", "aur", "jaha", "jahha", "pe", "isne",
+        "iske", "iska", "comment", "comments", "kiya", "ah", "following", "followers",
+        "se", "interest", "interests", "nikal", "de", "ke", "sun", "sunna", "masked",
+        "email", "phone", "number", "niakl", "karo", "karna", "please", "check",
+        "user", "username", "handle", "account", "profile", "target", "instagram",
+        "insta", "isntagram", "twitter", "facebook", "tiktok", "github", "test",
+        "yes", "no", "ok", "okay", "tell", "details", "info", "view", "inspect", "get",
+    }
+
     is_ig_explicit = any(k in lower for k in ("instagram", "insta ", "isntagram"))
     if is_ig_explicit:
-        m = re.search(r"@?([a-zA-Z0-9_.-]{3,32})", text)
-        if m:
-            clean_handle = m.group(1).lstrip("@")
-            if clean_handle.lower() not in {"instagram", "insta"} and clean_handle not in seen_values:
-                seen_values.add(clean_handle)
-                entities.append({"type": "username", "value": clean_handle, "platform": "instagram"})
+        # Check explicit @<handle>
+        at_m = re.findall(r"@([a-zA-Z0-9_\.]{3,32})", text)
+        for cand in at_m:
+            if cand.lower() not in STOPWORDS_AND_GREETINGS and cand not in seen_values:
+                seen_values.add(cand)
+                entities.append({"type": "username", "value": cand, "platform": "instagram"})
+                break
+
+        # Check '<handle> is the instagram username/handle'
+        if not any(e.get("platform") == "instagram" for e in entities):
+            rev_m = re.findall(
+                r"\b([a-zA-Z0-9_\.]{3,32})\s*(?:is\s*(?:the\s*)?(?:instagram|insta)?\s*(?:username|handle|account|user|profile))",
+                text,
+                re.IGNORECASE,
+            )
+            for cand in rev_m:
+                if cand.lower() not in STOPWORDS_AND_GREETINGS and cand not in seen_values:
+                    seen_values.add(cand)
+                    entities.append({"type": "username", "value": cand, "platform": "instagram"})
+                    break
+
+        # Check 'instagram username is <handle>'
+        if not any(e.get("platform") == "instagram" for e in entities):
+            fwd_m = re.findall(
+                r"(?:(?:instagram|insta|target|username|handle|account|user|profile)\s*(?:is|[:=\-\s]))\s*@?([a-zA-Z0-9_\.]{3,32})",
+                text,
+                re.IGNORECASE,
+            )
+            for cand in fwd_m:
+                if cand.lower() not in STOPWORDS_AND_GREETINGS and cand not in seen_values:
+                    seen_values.add(cand)
+                    entities.append({"type": "username", "value": cand, "platform": "instagram"})
+                    break
+
+        # Check standalone line or token with underscore/digits
+        if not any(e.get("platform") == "instagram" for e in entities):
+            for line in text.splitlines():
+                clean_line = line.strip().lstrip("@")
+                if re.match(r"^[a-zA-Z0-9_\.]{3,32}$", clean_line) and clean_line.lower() not in STOPWORDS_AND_GREETINGS:
+                    seen_values.add(clean_line)
+                    entities.append({"type": "username", "value": clean_line, "platform": "instagram"})
+                    break
+
+            if not any(e.get("platform") == "instagram" for e in entities):
+                for token in re.findall(r"\b[a-zA-Z0-9_\.]{3,32}\b", text):
+                    if ("_" in token or any(c.isdigit() for c in token)) and token.lower() not in STOPWORDS_AND_GREETINGS:
+                        seen_values.add(token)
+                        entities.append({"type": "username", "value": token, "platform": "instagram"})
+                        break
 
     # 7. Explicit Username with @ (isolated) or prefixed with 'username' / 'user' / 'handle'
     at_matches = re.findall(r"(?:(?<![a-zA-Z0-9_.+-])@|\b(?:username|handle|user)\s*[:=]?\s*)([a-zA-Z0-9_.-]{3,32})\b", text, re.IGNORECASE)
     for hm in at_matches:
         clean_h = hm.strip().lstrip("@")
-        if clean_h.lower() not in GREETING_TOKENS and clean_h.lower() not in COMMON_DOMAINS and clean_h not in seen_values:
+        if clean_h.lower() not in STOPWORDS_AND_GREETINGS and clean_h.lower() not in COMMON_DOMAINS and clean_h not in seen_values:
             seen_values.add(clean_h)
             entities.append({"type": "username", "value": clean_h, "platform": None})
 
