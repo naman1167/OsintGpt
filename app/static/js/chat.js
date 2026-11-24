@@ -687,13 +687,13 @@ async function approvePlan(approved) {
       if (c.safe && c.type !== "domain") {
         allTargets.push({ type: c.type, val: c.value || c.masked });
         if (!cleanTarget && (c.type === "username" || c.type === "email" || c.type === "phone")) {
-          cleanTarget = (c.value || c.masked).replace(/^@/, "").trim();
+          cleanTarget = String(c.value || c.masked || "").replace(/^@/, "").trim();
         }
       }
     }
   }
   if (!cleanTarget) {
-    cleanTarget = (State.lastTargetQuery || "target").replace(/^@/, "").trim();
+    cleanTarget = String(State.lastTargetQuery || "target").replace(/^@/, "").trim();
   }
   if (allTargets.length === 0) {
     allTargets.push({ type: "target", val: cleanTarget });
@@ -1361,7 +1361,7 @@ function filterDiscoveredGrid(scope) {
 
 function triggerHopSearch(handle) {
   if (!handle) return;
-  const clean = handle.replace(/^@/, "").trim();
+  const clean = String(handle).replace(/^@/, "").trim();
   Dom.textarea.value = `Investigate handle @${clean} with Deep Search`;
   Dom.textarea.focus();
   Dom.sendBtn.disabled = false;
@@ -1377,7 +1377,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
     targets = [{ type: "auto", val: targetsArg.trim() }];
   }
   if (targets.length === 0) {
-    targets = [{ type: "username", val: (State.lastTargetQuery || "target").replace(/^@/, "").trim() }];
+    targets = [{ type: "username", val: String(State.lastTargetQuery || "target").replace(/^@/, "").trim() }];
   }
 
   // Deduplicate targets by type + val
@@ -1410,7 +1410,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
   function getTitleForTarget(t) {
     if (t.type === "phone") return `[ LIVE TELECOM MATRIX: ${escapeHtml(t.val)} ]`;
     if (t.type === "email") return `[ LIVE EMAIL RECON MATRIX: ${escapeHtml(t.val)} ]`;
-    return `[ LIVE STREAMING RECON MATRIX: @${escapeHtml(t.val.replace(/^@/, ''))} ]`;
+    return `[ LIVE STREAMING RECON MATRIX: @${escapeHtml(String(t.val || '').replace(/^@/, ''))} ]`;
   }
 
   // Render selector switcher tabs if multiple targets exist
@@ -1561,7 +1561,8 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
       gridEl.appendChild(targetHeader);
     }
 
-    const cleanVal = target.type === "username" ? target.val.replace(/^@/, "").trim() : target.val.trim();
+    const tVal = String(target.val || "").trim();
+    const cleanVal = target.type === "username" ? tVal.replace(/^@/, "").trim() : tVal;
     const url = `/api/scan/stream?query=${encodeURIComponent(cleanVal)}&depth=${depth}&mode=${encodeURIComponent(target.type)}`;
     currentSource = new EventSource(url);
 
@@ -2932,7 +2933,18 @@ function formatBytes(bytes) {
 }
 
 function escapeHtml(str) {
-  if (typeof str !== "string") str = String(str || "");
+  if (str === null || str === undefined) return "";
+  if (typeof str !== "string") {
+    if (typeof str === "object") {
+      try {
+        str = JSON.stringify(str);
+      } catch (_) {
+        str = String(str);
+      }
+    } else {
+      str = String(str);
+    }
+  }
   return str
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
@@ -3003,6 +3015,17 @@ function closeImageLightbox() {
 
 function renderMarkdown(text) {
   if (!text) return "";
+  if (typeof text !== "string") {
+    if (typeof text === "object") {
+      try {
+        text = "```json\n" + JSON.stringify(text, null, 2) + "\n```";
+      } catch (_) {
+        text = String(text);
+      }
+    } else {
+      text = String(text);
+    }
+  }
   let html = "";
   if (typeof marked !== "undefined" && typeof marked.parse === "function") {
     try {
@@ -3834,13 +3857,13 @@ async function triggerCrossCorrelation() {
   const resBox = document.getElementById("correlate-result-box");
   if (!inputEl || !resBox) return;
 
-  const companion = inputEl.value.trim().replace(/^@/, "");
+  const companion = String(inputEl ? inputEl.value : "").trim().replace(/^@/, "");
   if (!companion) {
     alert("Please enter a companion handle to compare (e.g. harsh_mishra_187).");
     return;
   }
 
-  const currentTarget = State.currentTargetValue ? State.currentTargetValue.replace(/^@/, "") : "";
+  const currentTarget = State.currentTargetValue ? String(State.currentTargetValue).replace(/^@/, "") : "";
   if (!currentTarget) {
     alert("Please select or specify a primary target first.");
     return;
