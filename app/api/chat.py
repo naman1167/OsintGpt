@@ -872,6 +872,13 @@ async def send_user_message(
             "reset endpoint",
             "contact telemetry",
             "mask:",
+            "permutation",
+            "permutations",
+            "holehe",
+            "instagram recovery",
+            "password recovery",
+            "real guessed",
+            "real masked",
         )
     )
     if is_recovery_intent:
@@ -908,12 +915,24 @@ async def send_user_message(
                         target_username = parts[0]
                         break
 
+        # 4. Fourth priority: Previous recovery telemetry target username
+        if (not target_username or target_username == "target_user") and getattr(state, "last_recovery_telemetry", None):
+            prev_u = state.last_recovery_telemetry.get("username")
+            if prev_u and prev_u != "target_user":
+                target_username = prev_u
+
         if not target_username:
             target_username = "target_user"
 
         # Check if user provided an explicit mask string in the message
-        m_mask = re.search(r"\b([a-zA-Z0-9_\.\*]{2,}@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)\b", req.content)
+        m_mask = re.search(r"([a-zA-Z0-9_\.\*]*\*{1,}[a-zA-Z0-9_\.\*]*@[a-zA-Z0-9_\.\*]+\.[a-zA-Z]+)", req.content)
         provided_mask = m_mask.group(1) if m_mask else None
+
+        # Fallback to previously extracted or provided mask in state
+        if not provided_mask and getattr(state, "last_recovery_telemetry", None):
+            prev_mask = state.last_recovery_telemetry.get("masked_email")
+            if prev_mask and "*" in prev_mask:
+                provided_mask = prev_mask
 
         known_hints = [c.raw_value for c in state.extracted_clues if c.safe_to_process]
 

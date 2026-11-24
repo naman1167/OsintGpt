@@ -50,3 +50,35 @@ async def test_probe_instagram_recovery_structure():
     top = res["top_candidate"]
     assert top is not None
     assert top["confidence"] >= 80
+
+
+@pytest.mark.asyncio
+async def test_zero_ungrounded_guesses_policy():
+    """Verify that if no mask is present, zero fake email candidates are generated."""
+    res = await probe_instagram_recovery("swaraj_wattamwar1", auto_chain_holehe=False)
+    assert res["status"] == "success"
+    # When no mask is provided, candidates must be completely empty!
+    assert res["unmasked_candidates"] == []
+    assert res["top_candidate"] is None
+    assert "Zero Ungrounded Guesses Policy" in res["markdown"]
+
+
+@pytest.mark.asyncio
+async def test_grounded_mask_unmasking_swaraj():
+    """Verify that when a real mask is provided, candidates are strictly anchored."""
+    mask = "s******1@gmail.com"
+    res = await probe_instagram_recovery("swaraj_wattamwar1", provided_mask=mask, auto_chain_holehe=False)
+    assert res["status"] == "success"
+    assert len(res["unmasked_candidates"]) > 0
+
+    top_emails = [c["email"] for c in res["unmasked_candidates"]]
+    # Top rank should be handle or name dot format
+    assert "swarajwattamwar1@gmail.com" in top_emails or "swaraj.wattamwar1@gmail.com" in top_emails
+
+    for c in res["unmasked_candidates"]:
+        cand_email = c["email"]
+        local_part, domain = cand_email.split("@")
+        assert local_part.startswith("s"), f"{cand_email} must start with 's'"
+        assert local_part.endswith("1"), f"{cand_email} must end with '1'"
+        assert domain == "gmail.com", f"{cand_email} domain must be 'gmail.com'"
+        assert c["confidence"] >= 80
