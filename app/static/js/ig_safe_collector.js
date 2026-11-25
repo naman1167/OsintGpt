@@ -70,7 +70,7 @@
 
   hud.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px">
-      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.2</span></div>
+      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.3</span></div>
       <button id="og-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
     </div>
     <div id="og-hud-status" style="color:#38bdf8;font-weight:600;margin-bottom:6px">Initializing browser-native collector...</div>
@@ -228,31 +228,39 @@
       }
     }
 
-    // 4. Meta tags (og:description, og:image)
+    // 4. Live Rendered Header DOM Elements (never use stale SPA <meta> tags!)
     try {
-      const ogDesc = document.querySelector('meta[property="og:description"]')?.content || "";
-      const ogImg = document.querySelector('meta[property="og:image"]')?.content || "";
-      if (ogImg && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = ogImg;
+      const parseCountText = (txt) => {
+        const clean = (txt || "").replace(/,/g, "").trim().toLowerCase();
+        const m = clean.match(/([\d.]+)\s*([km])?/);
+        if (!m) return 0;
+        const n = parseFloat(m[1]);
+        if (m[2] === "k") return Math.round(n * 1000);
+        if (m[2] === "m") return Math.round(n * 1000000);
+        return Math.round(n);
+      };
 
-      const fMatch = ogDesc.match(/([\d,KMkm.]+)\s*Followers?,\s*([\d,KMkm.]+)\s*Following/i);
-      if (fMatch) {
-        const parseNum = (str) => {
-          str = str.replace(/,/g, "").trim().toLowerCase();
-          if (str.endsWith("k")) return Math.round(parseFloat(str) * 1000);
-          if (str.endsWith("m")) return Math.round(parseFloat(str) * 1000000);
-          return parseInt(str, 10) || 0;
-        };
-        if (!prof.follower_count) prof.follower_count = parseNum(fMatch[1]);
-        if (!prof.following_count) prof.following_count = parseNum(fMatch[2]);
-      }
-    } catch (_) {}
-
-    // 5. Header DOM elements (main profile header only, never overwrite username)
-    try {
       const header = document.querySelector("main header") || document.querySelector("header");
       if (header) {
         const img = header.querySelector("img");
         if (img?.src && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = img.src;
+
+        // Parse live follower/following counts from header links or list items
+        const flwrEl = header.querySelector('a[href*="/followers"] span[title], a[href*="/followers"] span, a[href*="/followers"]');
+        const flwgEl = header.querySelector('a[href*="/following"] span[title], a[href*="/following"] span, a[href*="/following"]');
+        if (flwrEl && !prof.follower_count) {
+          prof.follower_count = parseCountText(flwrEl.getAttribute("title") || flwrEl.textContent);
+        }
+        if (flwgEl && !prof.following_count) {
+          prof.following_count = parseCountText(flwgEl.getAttribute("title") || flwgEl.textContent);
+        }
+        if (!prof.follower_count || !prof.following_count) {
+          const headerTxt = header.innerText || "";
+          const m1 = headerTxt.match(/([\d,.]+\s*[km]?)\s+followers?/i);
+          const m2 = headerTxt.match(/([\d,.]+\s*[km]?)\s+following/i);
+          if (m1 && !prof.follower_count) prof.follower_count = parseCountText(m1[1]);
+          if (m2 && !prof.following_count) prof.following_count = parseCountText(m2[1]);
+        }
 
         const bioDiv = header.querySelector("section > div:last-child");
         if (bioDiv && !prof.biography) {
@@ -329,6 +337,27 @@
     }
 
     if (!userObj) {
+      const uInfoJson = await safeFetchJson(
+        `https://www.instagram.com/api/v1/users/${encodeURIComponent(username)}/usernameinfo/`
+      );
+      if (uInfoJson?.user?.pk || uInfoJson?.user?.id) {
+        const u = uInfoJson.user;
+        userObj = {
+          id: String(u.pk || u.id),
+          username: u.username || username,
+          full_name: u.full_name || "",
+          biography: u.biography || "",
+          external_url: u.external_url || "",
+          is_private: Boolean(u.is_private),
+          is_verified: Boolean(u.is_verified),
+          profile_pic_url_hd: u.hd_profile_pic_url_info?.url || u.profile_pic_url || "",
+          edge_followed_by: { count: u.follower_count },
+          edge_follow: { count: u.following_count },
+        };
+      }
+    }
+
+    if (!userObj) {
       const searchJson = await safeFetchJson(
         `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(username)}`
       );
@@ -348,6 +377,26 @@
     }
 
     const domProf = extractProfileFromDOM(username);
+
+    // Fresh SSR HTML fallback if PK is still missing (e.g. SPA navigation)
+    if (!userObj && !domProf.id) {
+      try {
+        const htmlResp = await fetch(`https://www.instagram.com/${encodeURIComponent(username)}/`, {
+          method: "GET",
+          credentials: "include",
+        });
+        if (htmlResp.ok) {
+          const html = await htmlResp.text();
+          const esc = username.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+          const m =
+            html.match(new RegExp(`"username"\\s*:\\s*"${esc}"[^{}]{0,300}?"(?:pk|id)"\\s*:\\s*"?(\\d{5,20})"?`, "i")) ||
+            html.match(new RegExp(`"(?:pk|id)"\\s*:\\s*"?(\\d{5,20})"?[^{}]{0,300}?"username"\\s*:\\s*"${esc}"`, "i")) ||
+            html.match(/"profile_id"\s*:\s*"?(\d{5,20})"?/);
+          if (m) domProf.id = m[1];
+        }
+      } catch (_) {}
+    }
+
     result.username = username;
 
     let pk = "";
