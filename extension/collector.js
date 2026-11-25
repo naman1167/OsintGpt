@@ -132,6 +132,7 @@
   if (csrfToken) igHeaders["X-CSRFToken"] = csrfToken;
 
   function extractProfileFromDOM(fallbackUsername) {
+    const normTarget = (fallbackUsername || "").toLowerCase().replace(/^@/, "").trim();
     const prof = {
       id: "",
       username: fallbackUsername,
@@ -145,7 +146,7 @@
       profile_pic_url_hd: "",
     };
 
-    // 1. JSON-LD Schema
+    // 1. JSON-LD Schema (only if it matches target username)
     try {
       const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
       for (const s of ldScripts) {
@@ -153,28 +154,27 @@
         if (!text) continue;
         const parsed = JSON.parse(text);
         const entity = Array.isArray(parsed) ? parsed[0] : parsed;
-        if (entity && (entity["@type"] === "Person" || entity.alternateName)) {
+        const alt = (entity?.alternateName || "").replace(/^@/, "").toLowerCase();
+        if (entity && (!normTarget || alt === normTarget)) {
           if (entity.identifier?.["@value"]) prof.id = String(entity.identifier["@value"]);
           if (entity.name) prof.full_name = entity.name;
           if (entity.description) prof.biography = entity.description;
           if (entity.image) prof.profile_pic_url_hd = entity.image;
-          if (entity.alternateName) prof.username = entity.alternateName.replace(/^@/, "");
         }
       }
     } catch (_) {}
 
-    // 2. React Fiber Traversal on Header/Main
+    // 2. React Fiber Traversal on Main/Header (STRICTLY match target username so we never grab viewer/logged-in user!)
     try {
       const candidates = [
-        document.querySelector("header"),
         document.querySelector("main"),
+        document.querySelector("header"),
         document.querySelector("section"),
-        document.body,
       ].filter(Boolean);
 
       for (const root of candidates) {
-        if (prof.id && prof.follower_count > 0) break;
-        const els = [root, ...root.querySelectorAll("header, section, div, h2")];
+        if (prof.id) break;
+        const els = [root, ...root.querySelectorAll("header, section, h2")];
         for (const el of els) {
           const fiberKey = Object.keys(el).find(
             (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
@@ -182,14 +182,14 @@
           if (!fiberKey) continue;
           let node = el[fiberKey];
           let depth = 0;
-          while (node && depth < 30) {
+          while (node && depth < 35) {
             const p = node.memoizedProps;
             const s = node.memoizedState;
             const targetObjs = [p?.user, p?.profileUser, p?.userData, s?.user, p?.owner].filter(Boolean);
             for (const u of targetObjs) {
-              if (u.id || u.pk) {
+              const uName = (u.username || "").toLowerCase();
+              if ((u.id || u.pk) && normTarget && uName === normTarget) {
                 prof.id = String(u.id || u.pk);
-                if (u.username) prof.username = u.username;
                 if (u.full_name) prof.full_name = u.full_name;
                 if (u.biography) prof.biography = u.biography;
                 if (u.external_url) prof.external_url = u.external_url;
@@ -212,14 +212,15 @@
       }
     } catch (_) {}
 
-    // 3. Scan script tags for user_id / pk
-    if (!prof.id) {
+    // 3. Scan script tags ONLY for id/pk paired directly with target username
+    if (!prof.id && normTarget) {
+      const esc = normTarget.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const reAfter = new RegExp(`"username"\\s*:\\s*"${esc}"[^{}]{0,250}?"(?:pk|id)"\\s*:\\s*"?(\\d{5,20})"?`, "i");
+      const reBefore = new RegExp(`"(?:pk|id)"\\s*:\\s*"?(\\d{5,20})"?[^{}]{0,250}?"username"\\s*:\\s*"${esc}"`, "i");
       const scripts = Array.from(document.querySelectorAll("script:not([src])"));
       for (const s of scripts) {
         const text = s.textContent || "";
-        const m =
-          text.match(/"(?:user_id|target_id|profile_id|owner_id|pk)":\s*"?(\d{5,20})"?/) ||
-          text.match(/"id":\s*"(\d{5,20})"/);
+        const m = text.match(reAfter) || text.match(reBefore);
         if (m) {
           prof.id = m[1];
           break;
@@ -227,7 +228,7 @@
       }
     }
 
-    // 4. Meta tags (og:description, og:image, og:title)
+    // 4. Meta tags (og:description, og:image)
     try {
       const ogDesc = document.querySelector('meta[property="og:description"]')?.content || "";
       const ogImg = document.querySelector('meta[property="og:image"]')?.content || "";
@@ -246,17 +247,12 @@
       }
     } catch (_) {}
 
-    // 5. Header DOM elements
+    // 5. Header DOM elements (main profile header only, never overwrite username)
     try {
-      const header = document.querySelector("header");
+      const header = document.querySelector("main header") || document.querySelector("header");
       if (header) {
         const img = header.querySelector("img");
         if (img?.src && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = img.src;
-
-        const h2 = header.querySelector("h2");
-        if (h2?.textContent && (!prof.username || prof.username === fallbackUsername)) {
-          prof.username = h2.textContent.trim().replace(/^@/, "");
-        }
 
         const bioDiv = header.querySelector("section > div:last-child");
         if (bioDiv && !prof.biography) {
@@ -322,8 +318,8 @@
     result.username = username;
     updateStats(result);
 
-    // 1. Profile & PK Resolution (API + DOM/React-Fiber fallback)
-    setStatus(`1/5 Resolving profile @${username}...`);
+    // 1. Profile & PK Resolution (API -> Topsearch -> DOM/React-Fiber fallback)
+    setStatus(`1/6 Resolving profile @${username}...`);
     let userObj = null;
     const profJson = await safeFetchJson(
       `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`
@@ -332,16 +328,34 @@
       userObj = profJson.data.user;
     }
 
+    if (!userObj) {
+      const searchJson = await safeFetchJson(
+        `https://www.instagram.com/api/v1/web/search/topsearch/?query=${encodeURIComponent(username)}`
+      );
+      const matched = (searchJson?.users || []).find(
+        (entry) => (entry?.user?.username || "").toLowerCase() === username.toLowerCase()
+      )?.user;
+      if (matched && (matched.pk || matched.id)) {
+        userObj = {
+          id: String(matched.pk || matched.id),
+          username: matched.username || username,
+          full_name: matched.full_name || "",
+          is_private: Boolean(matched.is_private),
+          is_verified: Boolean(matched.is_verified),
+          profile_pic_url: matched.profile_pic_url || "",
+        };
+      }
+    }
+
     const domProf = extractProfileFromDOM(username);
-    const resolvedUsername = domProf.username || username;
-    result.username = resolvedUsername;
+    result.username = username;
 
     let pk = "";
-    if (userObj && userObj.id) {
-      pk = String(userObj.id);
+    if (userObj && (userObj.id || userObj.pk)) {
+      pk = String(userObj.id || userObj.pk);
       result.profile = {
         id: pk,
-        username: userObj.username || resolvedUsername,
+        username: userObj.username || username,
         full_name: userObj.full_name || domProf.full_name || "",
         biography: userObj.biography || domProf.biography || "",
         external_url: userObj.external_url || domProf.external_url || "",
