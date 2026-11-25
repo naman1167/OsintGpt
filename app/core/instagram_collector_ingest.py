@@ -679,12 +679,61 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         mutual_pills = ", ".join(f"`@{m['username']}`" for m in mutual_accounts[:12])
         sections.append(f"#### 🤝 Inner Circle / Mutual Connections (`{len(mutual_accounts)}` detected)\n{mutual_pills}")
 
+    # 2. Tagged Posts Detailed Breakdown
+    tagged_lines = [f"#### 🏷️ 2. Tagged Candid Posts (`{len(tagged_posts)}` discovered)"]
+    if tagged_posts:
+        for tp in tagged_posts[:6]:
+            author_val = tp.get("author") or {}
+            a_name = author_val.get("username") if isinstance(author_val, dict) else str(author_val or "friend")
+            p_code = tp.get("code") or ""
+            post_url = tp.get("post_url") or (f"https://www.instagram.com/p/{p_code}/" if p_code else "")
+            cap = (tp.get("caption") or "").strip()
+            cap_snippet = f" — *\"{cap[:80]}...\"*" if cap else ""
+            loc = (tp.get("location") or {}).get("name") if isinstance(tp.get("location"), dict) else ""
+            loc_str = f" 📍 `{loc}`" if loc else ""
+            link_md = f"[**@{a_name}'s Post**]({post_url})" if post_url else f"**@{a_name}**"
+            tagged_lines.append(f"- 📸 {link_md}{loc_str}{cap_snippet}")
+        if len(tagged_posts) > 6:
+            tagged_lines.append(f"- *...and {len(tagged_posts) - 6} more tagged candid posts in database.*")
+    else:
+        tagged_lines.append("- *No public tagged photos found on target's profile.*")
+    sections.append("\n".join(tagged_lines))
+
+    # 3. Where Target Commented & Engaged (Target-Authored Comments & Peer Mentions)
     target_cmts = [c for c in mined_comments if c.get("is_target")]
-    sections.append(
-        f"#### 🏷️ 2. Tagged Posts & Comments\n"
-        f"- **Tagged Candids Collected:** **{len(tagged_posts)}** post(s)\n"
-        f"- **Target-Authored / Mention Comments:** **{len(target_cmts)}** authored / **{len(mined_comments)}** total mined"
+    mention_cmts = [c for c in mined_comments if c.get("is_mention") and not c.get("is_target")]
+
+    cmt_lines = [f"#### 💬 3. Where @{target_username} Commented & Engaged"]
+    if target_cmts:
+        cmt_lines.append(f"**Target-Authored Comments (`{len(target_cmts)}` verified by @{target_username}):**")
+        for tc in target_cmts[:8]:
+            p_author = tc.get("post_author") or "post"
+            p_url = tc.get("post_url") or (f"https://www.instagram.com/p/{tc.get('post_code')}/" if tc.get('post_code') else "")
+            dt = tc.get("created_at_utc") or "Recent"
+            link_md = f"[**@{p_author}'s post**]({p_url})" if p_url else f"**@{p_author}**"
+            cmt_lines.append(f"- 🗣️ On {link_md} *({dt})*:\n  > **\"{tc['text']}\"**")
+        if len(target_cmts) > 8:
+            cmt_lines.append(f"- *...and {len(target_cmts) - 8} more target-authored comments logged.*")
+    else:
+        cmt_lines.append(f"- *No top-level target comments found on sampled recent posts.*")
+
+    if mention_cmts:
+        cmt_lines.append(f"\n**Discussions Mentioning @{target_username} (`{len(mention_cmts)}` found):**")
+        for mc in mention_cmts[:5]:
+            m_author = mc.get("author") or "friend"
+            p_url = mc.get("post_url") or (f"https://www.instagram.com/p/{mc.get('post_code')}/" if mc.get('post_code') else "")
+            link_md = f"[post]({p_url})" if p_url else "post"
+            cmt_lines.append(f"- **@{m_author}** on {link_md}: *\"{mc['text']}\"*")
+
+    # 4. Search Dorks to Find Any Public Comment Across Instagram
+    q_handle = urllib.parse.quote(f'"{target_username}"')
+    q_mention = urllib.parse.quote(f'"@{target_username}"')
+    cmt_lines.append(
+        f"\n🔍 **Live Public Comment & Mention Search Links:**\n"
+        f"- [Search posts mentioning @{target_username} on Google](https://www.google.com/search?q=site:instagram.com/p/+{q_handle})\n"
+        f"- [Search comments tagging @{target_username} across Instagram](https://www.google.com/search?q=site:instagram.com+{q_mention})"
     )
+    sections.append("\n".join(cmt_lines))
 
     if highlights_payload["total_highlights"] > 0:
         hl_names = ", ".join(f"`{h['title']}`" for h in highlights_payload["highlights"][:8])

@@ -19,7 +19,8 @@
       maxFollowingPages: 6, // 6 * 25 = 150 following accounts safely
       maxFollowersPages: 4, // 4 * 25 = 100 follower accounts safely
       maxHighlightTrays: 8,
-      maxCommentPosts: 8,
+      maxCommentPosts: 12,
+      maxFriendCommentProbes: 3,
       minDelayMs: 1800,
       maxDelayMs: 3200,
       autoClipboard: true,
@@ -70,7 +71,7 @@
 
   hud.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px">
-      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.3</span></div>
+      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.4 (Tagged &amp; Comment Hunter)</span></div>
       <button id="og-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
     </div>
     <div id="og-hud-status" style="color:#38bdf8;font-weight:600;margin-bottom:6px">Initializing browser-native collector...</div>
@@ -95,13 +96,14 @@
   function updateStats(result) {
     const el = document.getElementById("og-hud-stats");
     if (el) {
+      const targetCmts = result.comments.filter((c) => c.is_target).length;
       el.innerHTML = `
         Target: <b>@${result.username}</b><br>
         Following: <b>${result.following.length}</b> ·
         Followers: <b>${result.followers.length}</b> ·
         Tagged: <b>${result.tagged_posts.length}</b> ·
-        Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames) ·
-        Comments: <b>${result.comments.length}</b>
+        Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames)<br>
+        Comments: <b>${result.comments.length}</b> ${targetCmts > 0 ? `(<b style="color:#10b981">${targetCmts} by target!</b>)` : `(0 by target)`}
       `;
     }
   }
@@ -460,21 +462,52 @@
       }
     }
 
-    // 3. Tagged Posts
+    // 3. Tagged Posts (Mobile API + /tagged/ Web Fallback)
     if (!result.circuit_breaker_triggered && pk) {
       await sleepJitter();
-      setStatus("3/5 Collecting tagged candid photos...");
-      const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=12`);
-      if (tagJson?.items) {
-        result.tagged_posts = tagJson.items.slice(0, 12);
+      setStatus("3/6 Collecting tagged candid photos...");
+      const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=18`);
+      if (tagJson?.items && tagJson.items.length > 0) {
+        result.tagged_posts = tagJson.items.slice(0, 18);
         updateStats(result);
       }
+    }
+
+    // Direct /tagged/ Web Tab Scrape if API was empty
+    if (!result.circuit_breaker_triggered && result.tagged_posts.length === 0) {
+      try {
+        const tagResp = await fetch(`https://www.instagram.com/${encodeURIComponent(username)}/tagged/`, {
+          method: "GET",
+          credentials: "include",
+          headers: igHeaders,
+        });
+        if (tagResp.ok) {
+          const tHtml = await tagResp.text();
+          const pMatches = Array.from(tHtml.matchAll(/\/p\/([A-Za-z0-9_-]{10,14})\//g));
+          const seenCodes = new Set();
+          for (const m of pMatches) {
+            const c = m[1];
+            if (!seenCodes.has(c) && !result.tagged_posts.some((tp) => tp.code === c)) {
+              seenCodes.add(c);
+              result.tagged_posts.push({
+                pk: "",
+                code: c,
+                post_url: `https://www.instagram.com/p/${c}/`,
+                author: { username: "tagged_collaborator" },
+                caption: "Tagged candid post",
+                comment_count: 1,
+              });
+            }
+          }
+          if (result.tagged_posts.length > 0) updateStats(result);
+        }
+      } catch (_) {}
     }
 
     // 4. Story Highlights & Frames
     if (!result.circuit_breaker_triggered && pk) {
       await sleepJitter();
-      setStatus("4/5 Collecting story highlights...");
+      setStatus("4/6 Collecting story highlights...");
       const trayJson = await safeFetchJson(`https://www.instagram.com/api/v1/highlights/${pk}/highlights_tray/`);
       const trays = trayJson?.tray || [];
       result.highlights = trays.map((t) => ({
@@ -491,7 +524,7 @@
         const chunk = topTrays.slice(i, i + 4);
         const idsParam = chunk.map((t) => encodeURIComponent(t.id)).join("&reel_ids=");
         await sleepJitter();
-        setStatus(`4/5 Fetching story frames (${Math.min(i + 4, topTrays.length)}/${topTrays.length} trays)...`);
+        setStatus(`4/6 Fetching story frames (${Math.min(i + 4, topTrays.length)}/${topTrays.length} trays)...`);
         const reelJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=${idsParam}`);
         const reelsMap = reelJson?.reels || {};
         for (const [rid, rObj] of Object.entries(reelsMap)) {
@@ -508,13 +541,31 @@
       }
     }
 
-    // 5. Comments & Media Sampling (Target's recent posts + tagged posts + DOM posts)
+    function recordComment(c, pInfo) {
+      if (!c) return;
+      const cAuthor = (c.user?.username || c.author || "").trim();
+      const isTarget = cAuthor.toLowerCase() === username.toLowerCase();
+      result.comments.push({
+        text: c.text || "",
+        author: cAuthor,
+        author_full_name: c.user?.full_name || c.author_full_name || "",
+        author_pic: c.user?.profile_pic_url || c.author_pic || "",
+        is_target: isTarget,
+        post_code: pInfo.code || "",
+        post_author: pInfo.author || "",
+        post_caption: pInfo.caption || "",
+        post_image: pInfo.image || "",
+        created_at: c.created_at || null,
+      });
+    }
+
+    // 5. Comments & Media Sampling (Target's own posts + tagged candid posts + DOM posts)
     if (!result.circuit_breaker_triggered) {
       await sleepJitter();
-      setStatus("5/5 Sampling recent posts & comments...");
+      setStatus("5/6 Auditing recent posts & comment threads...");
       let ownPosts = [];
       if (pk) {
-        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=6`);
+        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=8`);
         ownPosts = feedJson?.items || [];
       }
 
@@ -545,15 +596,18 @@
         }
       }
 
+      // Prioritize tagged candid posts to inspect for target comments!
       for (const tp of result.tagged_posts) {
-        if ((tp.comment_count || 0) > 0) {
+        const tpCode = tp.code || "";
+        if (!postsToCheck.some((p) => p.code === tpCode)) {
+          const tpAuthor = tp.user?.username || tp.author?.username || "friend";
           postsToCheck.push({
             id: String(tp.pk || tp.id || ""),
-            code: tp.code || "",
-            author: tp.user?.username || "unknown",
-            caption: tp.caption?.text || "",
-            image: tp.image_versions2?.candidates?.[0]?.url || "",
-            comment_count: tp.comment_count || 0,
+            code: tpCode,
+            author: tpAuthor,
+            caption: tp.caption?.text || tp.caption || "",
+            image: tp.image_versions2?.candidates?.[0]?.url || tp.image_url || "",
+            comment_count: tp.comment_count || 1,
           });
         }
       }
@@ -562,24 +616,65 @@
       for (let idx = 0; idx < cappedPosts.length; idx++) {
         if (result.circuit_breaker_triggered) break;
         const pInfo = cappedPosts[idx];
-        if (!pInfo.id) continue;
-        await sleepJitter(1500, 2400);
-        setStatus(`5/5 Auditing comments on post ${idx + 1}/${cappedPosts.length}...`);
-        const cJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${pInfo.id}/comments/?can_support_threading=true`);
+        await sleepJitter(1400, 2200);
+        setStatus(`5/6 Auditing comments on post ${idx + 1}/${cappedPosts.length}...`);
+
+        let cJson = null;
+        if (pInfo.id) {
+          cJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${pInfo.id}/comments/?can_support_threading=true`);
+        }
+
         for (const c of (cJson?.comments || [])) {
-          result.comments.push({
-            text: c.text || "",
-            author: c.user?.username || "",
-            author_full_name: c.user?.full_name || "",
-            author_pic: c.user?.profile_pic_url || "",
-            post_code: pInfo.code,
-            post_author: pInfo.author,
-            post_caption: pInfo.caption,
-            post_image: pInfo.image,
-            created_at: c.created_at,
-          });
+          recordComment(c, pInfo);
+          // Check threaded replies for target replies!
+          if (Array.isArray(c.child_comments)) {
+            for (const cc of c.child_comments) {
+              recordComment(cc, pInfo);
+            }
+          }
         }
         updateStats(result);
+      }
+    }
+
+    // 6. Cross-Friend Comment Hunter (Sample top mutuals/friends to find comments by target)
+    if (!result.circuit_breaker_triggered && (result.following.length > 0 || result.followers.length > 0)) {
+      const flwSet = new Set(result.followers.map((f) => (f.username || "").toLowerCase()));
+      const mutuals = result.following.filter((f) => flwSet.has((f.username || "").toLowerCase()));
+      const probeFriends = (mutuals.length > 0 ? mutuals : result.following).slice(0, cfg.maxFriendCommentProbes || 3);
+
+      for (let fIdx = 0; fIdx < probeFriends.length; fIdx++) {
+        if (result.circuit_breaker_triggered) break;
+        const friend = probeFriends[fIdx];
+        if (!friend.username) continue;
+        await sleepJitter(1600, 2400);
+        setStatus(`6/6 Checking ${friend.username}'s posts for comments by @${username}...`);
+
+        try {
+          const fFeed = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${encodeURIComponent(friend.username)}/username/?count=3`);
+          const fItems = fFeed?.items || [];
+          for (const fi of fItems) {
+            if ((fi.comment_count || 0) > 0 && fi.pk) {
+              await sleepJitter(1200, 1800);
+              const fCJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${fi.pk}/comments/?can_support_threading=true`);
+              const pInfo = {
+                code: fi.code || "",
+                author: friend.username,
+                caption: fi.caption?.text || "",
+                image: fi.image_versions2?.candidates?.[0]?.url || "",
+              };
+              for (const fc of (fCJson?.comments || [])) {
+                recordComment(fc, pInfo);
+                if (Array.isArray(fc.child_comments)) {
+                  for (const fcc of fc.child_comments) {
+                    recordComment(fcc, pInfo);
+                  }
+                }
+              }
+              updateStats(result);
+            }
+          }
+        } catch (_) {}
       }
     }
 
