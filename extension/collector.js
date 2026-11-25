@@ -17,6 +17,7 @@
   const cfg = Object.assign(
     {
       maxFollowingPages: 6, // 6 * 25 = 150 following accounts safely
+      maxFollowersPages: 4, // 4 * 25 = 100 follower accounts safely
       maxHighlightTrays: 8,
       maxCommentPosts: 8,
       minDelayMs: 1800,
@@ -97,6 +98,7 @@
       el.innerHTML = `
         Target: <b>@${result.username}</b><br>
         Following: <b>${result.following.length}</b> ·
+        Followers: <b>${result.followers.length}</b> ·
         Tagged: <b>${result.tagged_posts.length}</b> ·
         Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames) ·
         Comments: <b>${result.comments.length}</b>
@@ -110,6 +112,7 @@
     username: "",
     profile: {},
     following: [],
+    followers: [],
     tagged_posts: [],
     highlights: [],
     highlight_items: [],
@@ -358,21 +361,20 @@
     }
     updateStats(result);
 
-    // 2. Following List (human-paced pagination)
-    if (!result.circuit_breaker_triggered && !result.profile.is_private && pk) {
+    async function collectFriendships(kind, maxPages, label, destArr) {
       let nextMaxId = null;
-      for (let page = 1; page <= cfg.maxFollowingPages; page++) {
+      for (let page = 1; page <= maxPages; page++) {
         if (result.circuit_breaker_triggered) break;
         await sleepJitter();
-        setStatus(`2/5 Collecting following list (page ${page}/${cfg.maxFollowingPages})...`);
-        const fUrl = new URL(`https://www.instagram.com/api/v1/friendships/${pk}/following/`);
+        setStatus(`${label} (page ${page}/${maxPages})...`);
+        const fUrl = new URL(`https://www.instagram.com/api/v1/friendships/${pk}/${kind}/`);
         fUrl.searchParams.set("count", "25");
         if (nextMaxId) fUrl.searchParams.set("max_id", String(nextMaxId));
 
         const fJson = await safeFetchJson(fUrl.toString());
         const users = fJson?.users || [];
         for (const u of users) {
-          result.following.push({
+          destArr.push({
             username: u.username || "",
             full_name: u.full_name || "",
             is_verified: Boolean(u.is_verified),
@@ -382,6 +384,16 @@
         updateStats(result);
         nextMaxId = fJson?.next_max_id;
         if (!nextMaxId || users.length === 0) break;
+      }
+    }
+
+    // 2. Following & Followers Lists (human-paced pagination)
+    if (!result.circuit_breaker_triggered && !result.profile.is_private && pk) {
+      if (cfg.maxFollowingPages > 0) {
+        await collectFriendships("following", cfg.maxFollowingPages, "2/6 Collecting following list", result.following);
+      }
+      if (!result.circuit_breaker_triggered && cfg.maxFollowersPages > 0) {
+        await collectFriendships("followers", cfg.maxFollowersPages, "2/6 Collecting followers list", result.followers);
       }
     }
 

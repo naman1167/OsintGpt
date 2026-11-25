@@ -450,6 +450,9 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     target_username = profile["username"]
 
     following_accounts = _normalize_following(collector_data.get("following") or [])
+    follower_accounts = _normalize_following(collector_data.get("followers") or [])
+    following_unames = {a["username"] for a in following_accounts}
+    mutual_accounts = [a for a in follower_accounts if a["username"] in following_unames]
     tagged_posts = _normalize_tagged_posts(collector_data.get("tagged_posts") or [], target_username)
     mined_comments = _normalize_comments(
         collector_data.get("comments") or [],
@@ -530,15 +533,18 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         "markdown": ledger.get("markdown", ""),
     }
 
-    # Build Social Graph & Following Classification
+    # Build Social Graph & Following/Followers Classification
     graph_cls = classify_following_list(following_accounts)
     social_graph_payload = {
         "tool": "safe_browser_collector",
-        "status": "success" if following_accounts else "partial",
+        "status": "success" if (following_accounts or follower_accounts) else "partial",
         "username": target_username,
         "action": "followings",
         "count": len(following_accounts) or profile["following_count"],
         "accounts": following_accounts,
+        "followers_count": len(follower_accounts) or profile["follower_count"],
+        "followers": follower_accounts,
+        "mutuals": mutual_accounts,
         "classification": graph_cls,
     }
 
@@ -618,6 +624,8 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     ]
     for c_name in collab_names[:5]:
         clues.append({"type": "username", "value": c_name, "rationale": "Tagged post collaborator"})
+    for m_acc in mutual_accounts[:5]:
+        clues.append({"type": "username", "value": m_acc["username"], "rationale": "Mutual Instagram connection (follows & followed back)"})
     for tc in highlights_payload.get("tagged_companions", [])[:5]:
         clues.append({"type": "username", "value": tc["username"], "rationale": "Story highlight companion"})
 
@@ -634,8 +642,8 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
             "status": "warning" if cb_triggered else "complete",
             "badge": "PAUSED SAFE" if cb_triggered else "VERIFIED",
             "detail": (
-                f"Following: {len(following_accounts)} | Tagged: {len(tagged_posts)} | "
-                f"Comments: {len(mined_comments)} | Highlights: {highlights_payload['total_highlights']}"
+                f"Following: {len(following_accounts)} | Followers: {len(follower_accounts)} | Mutuals: {len(mutual_accounts)} | "
+                f"Tagged: {len(tagged_posts)} | Comments: {len(mined_comments)} | Highlights: {highlights_payload['total_highlights']}"
             ),
         },
         {
@@ -665,7 +673,11 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
 
     if interest_profile_payload["interests"]:
         bullets = "\n".join(f"* **{it}**" for it in interest_profile_payload["interests"][:8])
-        sections.append(f"#### 🧠 1. Inferred Interests & Following Analysis (`{len(following_accounts)}` accounts analyzed)\n{bullets}")
+        sections.append(f"#### 🧠 1. Inferred Interests & Following Analysis (`{len(following_accounts)}` following · `{len(follower_accounts)}` followers analyzed)\n{bullets}")
+
+    if mutual_accounts:
+        mutual_pills = ", ".join(f"`@{m['username']}`" for m in mutual_accounts[:12])
+        sections.append(f"#### 🤝 Inner Circle / Mutual Connections (`{len(mutual_accounts)}` detected)\n{mutual_pills}")
 
     target_cmts = [c for c in mined_comments if c.get("is_target")]
     sections.append(

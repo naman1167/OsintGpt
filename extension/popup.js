@@ -7,13 +7,15 @@ document.addEventListener("DOMContentLoaded", async () => {
   const targetInfo = document.getElementById("target-info");
   const serverInput = document.getElementById("server-url");
   const pagesInput = document.getElementById("max-pages");
+  const followerPagesInput = document.getElementById("max-follower-pages");
   const commentsInput = document.getElementById("max-comments");
   const runBtn = document.getElementById("run-btn");
   const statusEl = document.getElementById("status");
 
-  const stored = await chrome.storage.local.get(["osintgptServerUrl", "maxPages", "maxComments"]);
+  const stored = await chrome.storage.local.get(["osintgptServerUrl", "maxPages", "maxFollowerPages", "maxComments"]);
   if (stored.osintgptServerUrl) serverInput.value = stored.osintgptServerUrl;
   if (stored.maxPages) pagesInput.value = stored.maxPages;
+  if (stored.maxFollowerPages !== undefined) followerPagesInput.value = stored.maxFollowerPages;
   if (stored.maxComments) commentsInput.value = stored.maxComments;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
@@ -35,11 +37,13 @@ document.addEventListener("DOMContentLoaded", async () => {
   runBtn.onclick = async () => {
     const serverUrl = serverInput.value.trim().replace(/\/+$/, "");
     const maxFollowingPages = Math.max(1, Math.min(20, parseInt(pagesInput.value, 10) || 6));
+    const maxFollowersPages = Math.max(0, Math.min(20, parseInt(followerPagesInput.value, 10) || 4));
     const maxCommentPosts = Math.max(1, Math.min(20, parseInt(commentsInput.value, 10) || 8));
 
     await chrome.storage.local.set({
       osintgptServerUrl: serverUrl,
       maxPages: maxFollowingPages,
+      maxFollowerPages: maxFollowersPages,
       maxComments: maxCommentPosts,
     });
 
@@ -54,6 +58,7 @@ document.addEventListener("DOMContentLoaded", async () => {
         config: {
           targetUsername: detected || undefined,
           maxFollowingPages,
+          maxFollowersPages,
           maxCommentPosts,
         },
       },
