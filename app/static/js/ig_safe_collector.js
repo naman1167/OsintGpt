@@ -121,10 +121,167 @@
   const csrfToken = getCookie("csrftoken");
   const igHeaders = {
     "X-IG-App-ID": "936619743392459",
+    "X-ASBD-ID": "129477",
+    "X-IG-WWW-Claim": "0",
     "X-Requested-With": "XMLHttpRequest",
     "Accept": "*/*",
   };
   if (csrfToken) igHeaders["X-CSRFToken"] = csrfToken;
+
+  function extractProfileFromDOM(fallbackUsername) {
+    const prof = {
+      id: "",
+      username: fallbackUsername,
+      full_name: "",
+      biography: "",
+      external_url: "",
+      follower_count: 0,
+      following_count: 0,
+      is_private: false,
+      is_verified: false,
+      profile_pic_url_hd: "",
+    };
+
+    // 1. JSON-LD Schema
+    try {
+      const ldScripts = document.querySelectorAll('script[type="application/ld+json"]');
+      for (const s of ldScripts) {
+        const text = s.textContent?.trim();
+        if (!text) continue;
+        const parsed = JSON.parse(text);
+        const entity = Array.isArray(parsed) ? parsed[0] : parsed;
+        if (entity && (entity["@type"] === "Person" || entity.alternateName)) {
+          if (entity.identifier?.["@value"]) prof.id = String(entity.identifier["@value"]);
+          if (entity.name) prof.full_name = entity.name;
+          if (entity.description) prof.biography = entity.description;
+          if (entity.image) prof.profile_pic_url_hd = entity.image;
+          if (entity.alternateName) prof.username = entity.alternateName.replace(/^@/, "");
+        }
+      }
+    } catch (_) {}
+
+    // 2. React Fiber Traversal on Header/Main
+    try {
+      const candidates = [
+        document.querySelector("header"),
+        document.querySelector("main"),
+        document.querySelector("section"),
+        document.body,
+      ].filter(Boolean);
+
+      for (const root of candidates) {
+        if (prof.id && prof.follower_count > 0) break;
+        const els = [root, ...root.querySelectorAll("header, section, div, h2")];
+        for (const el of els) {
+          const fiberKey = Object.keys(el).find(
+            (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
+          );
+          if (!fiberKey) continue;
+          let node = el[fiberKey];
+          let depth = 0;
+          while (node && depth < 30) {
+            const p = node.memoizedProps;
+            const s = node.memoizedState;
+            const targetObjs = [p?.user, p?.profileUser, p?.userData, s?.user, p?.owner].filter(Boolean);
+            for (const u of targetObjs) {
+              if (u.id || u.pk) {
+                prof.id = String(u.id || u.pk);
+                if (u.username) prof.username = u.username;
+                if (u.full_name) prof.full_name = u.full_name;
+                if (u.biography) prof.biography = u.biography;
+                if (u.external_url) prof.external_url = u.external_url;
+                if (u.profile_pic_url_hd || u.profile_pic_url) {
+                  prof.profile_pic_url_hd = u.profile_pic_url_hd || u.profile_pic_url;
+                }
+                if (typeof u.is_private === "boolean") prof.is_private = Boolean(u.is_private);
+                if (typeof u.is_verified === "boolean") prof.is_verified = Boolean(u.is_verified);
+                if (u.edge_followed_by?.count != null) prof.follower_count = u.edge_followed_by.count;
+                if (u.edge_follow?.count != null) prof.following_count = u.edge_follow.count;
+                break;
+              }
+            }
+            if (prof.id) break;
+            node = node.return;
+            depth++;
+          }
+          if (prof.id) break;
+        }
+      }
+    } catch (_) {}
+
+    // 3. Scan script tags for user_id / pk
+    if (!prof.id) {
+      const scripts = Array.from(document.querySelectorAll("script:not([src])"));
+      for (const s of scripts) {
+        const text = s.textContent || "";
+        const m =
+          text.match(/"(?:user_id|target_id|profile_id|owner_id|pk)":\s*"?(\d{5,20})"?/) ||
+          text.match(/"id":\s*"(\d{5,20})"/);
+        if (m) {
+          prof.id = m[1];
+          break;
+        }
+      }
+    }
+
+    // 4. Meta tags (og:description, og:image, og:title)
+    try {
+      const ogDesc = document.querySelector('meta[property="og:description"]')?.content || "";
+      const ogImg = document.querySelector('meta[property="og:image"]')?.content || "";
+      if (ogImg && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = ogImg;
+
+      const fMatch = ogDesc.match(/([\d,KMkm.]+)\s*Followers?,\s*([\d,KMkm.]+)\s*Following/i);
+      if (fMatch) {
+        const parseNum = (str) => {
+          str = str.replace(/,/g, "").trim().toLowerCase();
+          if (str.endsWith("k")) return Math.round(parseFloat(str) * 1000);
+          if (str.endsWith("m")) return Math.round(parseFloat(str) * 1000000);
+          return parseInt(str, 10) || 0;
+        };
+        if (!prof.follower_count) prof.follower_count = parseNum(fMatch[1]);
+        if (!prof.following_count) prof.following_count = parseNum(fMatch[2]);
+      }
+    } catch (_) {}
+
+    // 5. Header DOM elements
+    try {
+      const header = document.querySelector("header");
+      if (header) {
+        const img = header.querySelector("img");
+        if (img?.src && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = img.src;
+
+        const h2 = header.querySelector("h2");
+        if (h2?.textContent && (!prof.username || prof.username === fallbackUsername)) {
+          prof.username = h2.textContent.trim().replace(/^@/, "");
+        }
+
+        const bioDiv = header.querySelector("section > div:last-child");
+        if (bioDiv && !prof.biography) {
+          prof.biography = bioDiv.innerText || "";
+        }
+      }
+    } catch (_) {}
+
+    return prof;
+  }
+
+  function extractPostsFromDOM() {
+    const postEls = Array.from(document.querySelectorAll('a[href^="/p/"], a[href^="/reel/"]'));
+    const posts = [];
+    for (const a of postEls) {
+      const href = a.getAttribute("href") || "";
+      const parts = href.split("/").filter(Boolean);
+      const code = parts[1] || "";
+      if (!code) continue;
+      const img = a.querySelector("img");
+      posts.push({
+        code: code,
+        display_url: img?.src || "",
+        accessibility_caption: img?.alt || "",
+      });
+    }
+    return posts;
+  }
 
   async function safeFetchJson(url) {
     if (result.circuit_breaker_triggered) return null;
@@ -162,34 +319,47 @@
     result.username = username;
     updateStats(result);
 
-    // 1. Profile & PK
+    // 1. Profile & PK Resolution (API + DOM/React-Fiber fallback)
     setStatus(`1/5 Resolving profile @${username}...`);
+    let userObj = null;
     const profJson = await safeFetchJson(
       `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`
     );
-    const userObj = profJson?.data?.user;
-    if (!userObj || !userObj.id) {
-      setStatus("❌ Could not resolve profile. Are you logged into Instagram?", "#ef4444");
+    if (profJson?.data?.user?.id) {
+      userObj = profJson.data.user;
+    }
+
+    const domProf = extractProfileFromDOM(username);
+    const resolvedUsername = domProf.username || username;
+    result.username = resolvedUsername;
+
+    let pk = "";
+    if (userObj && userObj.id) {
+      pk = String(userObj.id);
+      result.profile = {
+        id: pk,
+        username: userObj.username || resolvedUsername,
+        full_name: userObj.full_name || domProf.full_name || "",
+        biography: userObj.biography || domProf.biography || "",
+        external_url: userObj.external_url || domProf.external_url || "",
+        follower_count: userObj.edge_followed_by?.count ?? domProf.follower_count ?? 0,
+        following_count: userObj.edge_follow?.count ?? domProf.following_count ?? 0,
+        is_private: Boolean(userObj.is_private),
+        is_verified: Boolean(userObj.is_verified),
+        profile_pic_url_hd: userObj.profile_pic_url_hd || userObj.profile_pic_url || domProf.profile_pic_url_hd || "",
+      };
+    } else if (domProf.id || domProf.profile_pic_url_hd || domProf.follower_count > 0 || domProf.full_name || domProf.biography) {
+      pk = domProf.id || "";
+      result.profile = domProf;
+    } else {
+      setStatus("❌ Could not resolve profile. Are you on the user's profile page?", "#ef4444");
       window.__OSINTGPT_COLLECTING__ = false;
       return;
     }
-    const pk = String(userObj.id);
-    result.profile = {
-      id: pk,
-      username: userObj.username || username,
-      full_name: userObj.full_name || "",
-      biography: userObj.biography || "",
-      external_url: userObj.external_url || "",
-      follower_count: userObj.edge_followed_by?.count || 0,
-      following_count: userObj.edge_follow?.count || 0,
-      is_private: Boolean(userObj.is_private),
-      is_verified: Boolean(userObj.is_verified),
-      profile_pic_url_hd: userObj.profile_pic_url_hd || userObj.profile_pic_url || "",
-    };
     updateStats(result);
 
     // 2. Following List (human-paced pagination)
-    if (!result.circuit_breaker_triggered && !result.profile.is_private) {
+    if (!result.circuit_breaker_triggered && !result.profile.is_private && pk) {
       let nextMaxId = null;
       for (let page = 1; page <= cfg.maxFollowingPages; page++) {
         if (result.circuit_breaker_triggered) break;
@@ -216,7 +386,7 @@
     }
 
     // 3. Tagged Posts
-    if (!result.circuit_breaker_triggered) {
+    if (!result.circuit_breaker_triggered && pk) {
       await sleepJitter();
       setStatus("3/5 Collecting tagged candid photos...");
       const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=12`);
@@ -227,7 +397,7 @@
     }
 
     // 4. Story Highlights & Frames
-    if (!result.circuit_breaker_triggered) {
+    if (!result.circuit_breaker_triggered && pk) {
       await sleepJitter();
       setStatus("4/5 Collecting story highlights...");
       const trayJson = await safeFetchJson(`https://www.instagram.com/api/v1/highlights/${pk}/highlights_tray/`);
@@ -263,25 +433,43 @@
       }
     }
 
-    // 5. Comments Sampling (Target's recent posts + tagged posts)
+    // 5. Comments & Media Sampling (Target's recent posts + tagged posts + DOM posts)
     if (!result.circuit_breaker_triggered) {
       await sleepJitter();
       setStatus("5/5 Sampling recent posts & comments...");
-      const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=6`);
-      const ownPosts = feedJson?.items || [];
+      let ownPosts = [];
+      if (pk) {
+        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=6`);
+        ownPosts = feedJson?.items || [];
+      }
 
       const postsToCheck = [];
       for (const op of ownPosts) {
-        if ((op.comment_count || 0) > 0) {
+        postsToCheck.push({
+          id: String(op.pk || op.id || ""),
+          code: op.code || "",
+          author: username,
+          caption: op.caption?.text || "",
+          image: op.image_versions2?.candidates?.[0]?.url || "",
+          comment_count: op.comment_count || 0,
+        });
+      }
+
+      // Add posts visible on page DOM
+      const domPosts = extractPostsFromDOM();
+      for (const dp of domPosts) {
+        if (!postsToCheck.some((p) => p.code === dp.code)) {
           postsToCheck.push({
-            id: String(op.pk || op.id || ""),
-            code: op.code || "",
+            id: "",
+            code: dp.code,
             author: username,
-            caption: op.caption?.text || "",
-            image: op.image_versions2?.candidates?.[0]?.url || "",
+            caption: dp.accessibility_caption || "",
+            image: dp.display_url || "",
+            comment_count: 1,
           });
         }
       }
+
       for (const tp of result.tagged_posts) {
         if ((tp.comment_count || 0) > 0) {
           postsToCheck.push({
@@ -290,11 +478,12 @@
             author: tp.user?.username || "unknown",
             caption: tp.caption?.text || "",
             image: tp.image_versions2?.candidates?.[0]?.url || "",
+            comment_count: tp.comment_count || 0,
           });
         }
       }
 
-      const cappedPosts = postsToCheck.slice(0, cfg.maxCommentPosts);
+      const cappedPosts = postsToCheck.filter((p) => p.comment_count > 0).slice(0, cfg.maxCommentPosts);
       for (let idx = 0; idx < cappedPosts.length; idx++) {
         if (result.circuit_breaker_triggered) break;
         const pInfo = cappedPosts[idx];
