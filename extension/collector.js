@@ -1,0 +1,376 @@
+/**
+ * OsintGpt Safe Browser-Side Instagram Collector
+ *
+ * Runs natively inside the user's logged-in Instagram browser tab using
+ * same-origin fetch() calls with human-paced jitter delays and an automatic
+ * circuit breaker (halts immediately on 429 / 401 / 403 / challenge_required).
+ */
+(async function () {
+  "use strict";
+
+  if (window.__OSINTGPT_COLLECTING__) {
+    alert("OsintGpt Collector is already running on this tab!");
+    return;
+  }
+  window.__OSINTGPT_COLLECTING__ = true;
+
+  const cfg = Object.assign(
+    {
+      maxFollowingPages: 6, // 6 * 25 = 150 following accounts safely
+      maxHighlightTrays: 8,
+      maxCommentPosts: 8,
+      minDelayMs: 1800,
+      maxDelayMs: 3200,
+      autoClipboard: true,
+      onComplete: null,
+    },
+    window.__OSINTGPT_COLLECTOR_CONFIG__ || {}
+  );
+
+  const RESERVED_PATHS = new Set([
+    "", "explore", "reels", "direct", "accounts", "p", "reel",
+    "stories", "tv", "nametag", "directory", "about", "legal"
+  ]);
+
+  function detectTargetUsername() {
+    if (cfg.targetUsername) return cfg.targetUsername.replace(/^@/, "").trim();
+    const segs = window.location.pathname.split("/").filter(Boolean);
+    if (segs.length > 0 && !RESERVED_PATHS.has(segs[0].toLowerCase())) {
+      return segs[0].replace(/^@/, "").trim();
+    }
+    const manual = window.prompt("Enter target Instagram username (e.g. swaraj_wattamwar1):");
+    return manual ? manual.replace(/^@/, "").trim() : "";
+  }
+
+  function getCookie(name) {
+    const m = document.cookie.match(new RegExp("(?:^|;\\s*)" + name + "=([^;]*)"));
+    return m ? decodeURIComponent(m[1]) : "";
+  }
+
+  function sleepJitter(minMs = cfg.minDelayMs, maxMs = cfg.maxDelayMs) {
+    const ms = Math.floor(minMs + Math.random() * (maxMs - minMs));
+    return new Promise((resolve) => setTimeout(resolve, ms));
+  }
+
+  // Build floating HUD overlay
+  const oldHud = document.getElementById("osintgpt-safe-hud");
+  if (oldHud) oldHud.remove();
+
+  const hud = document.createElement("div");
+  hud.id = "osintgpt-safe-hud";
+  hud.style.cssText = [
+    "position:fixed", "top:16px", "right:16px", "z-index:999999",
+    "width:340px", "background:#0b1220", "color:#e2e8f0",
+    "border:1px solid rgba(16,185,129,0.5)", "border-radius:10px",
+    "box-shadow:0 12px 32px rgba(0,0,0,0.65)",
+    "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',monospace",
+    "padding:14px", "font-size:12px", "line-height:1.45"
+  ].join(";");
+
+  hud.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px">
+      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR</div>
+      <button id="og-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
+    </div>
+    <div id="og-hud-status" style="color:#38bdf8;font-weight:600;margin-bottom:6px">Initializing browser-native collector...</div>
+    <div id="og-hud-stats" style="font-size:11px;color:#94a3b8;margin-bottom:8px">Target: resolving...</div>
+    <div id="og-hud-actions" style="display:none;gap:6px;margin-top:8px"></div>
+  `;
+  document.body.appendChild(hud);
+
+  document.getElementById("og-hud-close").onclick = () => {
+    window.__OSINTGPT_COLLECTING__ = false;
+    hud.remove();
+  };
+
+  function setStatus(msg, color = "#38bdf8") {
+    const el = document.getElementById("og-hud-status");
+    if (el) {
+      el.textContent = msg;
+      el.style.color = color;
+    }
+  }
+
+  function updateStats(result) {
+    const el = document.getElementById("og-hud-stats");
+    if (el) {
+      el.innerHTML = `
+        Target: <b>@${result.username}</b><br>
+        Following: <b>${result.following.length}</b> ·
+        Tagged: <b>${result.tagged_posts.length}</b> ·
+        Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames) ·
+        Comments: <b>${result.comments.length}</b>
+      `;
+    }
+  }
+
+  const result = {
+    source: "osintgpt_safe_browser_collector",
+    collected_at_utc: new Date().toISOString(),
+    username: "",
+    profile: {},
+    following: [],
+    tagged_posts: [],
+    highlights: [],
+    highlight_items: [],
+    comments: [],
+    circuit_breaker_triggered: false,
+    circuit_breaker_reason: "",
+  };
+
+  const csrfToken = getCookie("csrftoken");
+  const igHeaders = {
+    "X-IG-App-ID": "936619743392459",
+    "X-Requested-With": "XMLHttpRequest",
+    "Accept": "*/*",
+  };
+  if (csrfToken) igHeaders["X-CSRFToken"] = csrfToken;
+
+  async function safeFetchJson(url) {
+    if (result.circuit_breaker_triggered) return null;
+    try {
+      const resp = await fetch(url, {
+        method: "GET",
+        credentials: "include",
+        headers: igHeaders,
+      });
+      if (resp.status === 429 || resp.status === 401 || resp.status === 403) {
+        result.circuit_breaker_triggered = true;
+        result.circuit_breaker_reason = `HTTP ${resp.status} rate/auth shield`;
+        return null;
+      }
+      if (!resp.ok) return null;
+      const data = await resp.json();
+      if (data && (data.challenge || data.message === "challenge_required" || data.require_login)) {
+        result.circuit_breaker_triggered = true;
+        result.circuit_breaker_reason = data.message || "Instagram checkpoint signal";
+        return null;
+      }
+      return data;
+    } catch (err) {
+      return null;
+    }
+  }
+
+  try {
+    const username = detectTargetUsername();
+    if (!username) {
+      setStatus("❌ No target username selected.", "#ef4444");
+      window.__OSINTGPT_COLLECTING__ = false;
+      return;
+    }
+    result.username = username;
+    updateStats(result);
+
+    // 1. Profile & PK
+    setStatus(`1/5 Resolving profile @${username}...`);
+    const profJson = await safeFetchJson(
+      `https://www.instagram.com/api/v1/users/web_profile_info/?username=${encodeURIComponent(username)}`
+    );
+    const userObj = profJson?.data?.user;
+    if (!userObj || !userObj.id) {
+      setStatus("❌ Could not resolve profile. Are you logged into Instagram?", "#ef4444");
+      window.__OSINTGPT_COLLECTING__ = false;
+      return;
+    }
+    const pk = String(userObj.id);
+    result.profile = {
+      id: pk,
+      username: userObj.username || username,
+      full_name: userObj.full_name || "",
+      biography: userObj.biography || "",
+      external_url: userObj.external_url || "",
+      follower_count: userObj.edge_followed_by?.count || 0,
+      following_count: userObj.edge_follow?.count || 0,
+      is_private: Boolean(userObj.is_private),
+      is_verified: Boolean(userObj.is_verified),
+      profile_pic_url_hd: userObj.profile_pic_url_hd || userObj.profile_pic_url || "",
+    };
+    updateStats(result);
+
+    // 2. Following List (human-paced pagination)
+    if (!result.circuit_breaker_triggered && !result.profile.is_private) {
+      let nextMaxId = null;
+      for (let page = 1; page <= cfg.maxFollowingPages; page++) {
+        if (result.circuit_breaker_triggered) break;
+        await sleepJitter();
+        setStatus(`2/5 Collecting following list (page ${page}/${cfg.maxFollowingPages})...`);
+        const fUrl = new URL(`https://www.instagram.com/api/v1/friendships/${pk}/following/`);
+        fUrl.searchParams.set("count", "25");
+        if (nextMaxId) fUrl.searchParams.set("max_id", String(nextMaxId));
+
+        const fJson = await safeFetchJson(fUrl.toString());
+        const users = fJson?.users || [];
+        for (const u of users) {
+          result.following.push({
+            username: u.username || "",
+            full_name: u.full_name || "",
+            is_verified: Boolean(u.is_verified),
+            is_private: Boolean(u.is_private),
+          });
+        }
+        updateStats(result);
+        nextMaxId = fJson?.next_max_id;
+        if (!nextMaxId || users.length === 0) break;
+      }
+    }
+
+    // 3. Tagged Posts
+    if (!result.circuit_breaker_triggered) {
+      await sleepJitter();
+      setStatus("3/5 Collecting tagged candid photos...");
+      const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=12`);
+      if (tagJson?.items) {
+        result.tagged_posts = tagJson.items.slice(0, 12);
+        updateStats(result);
+      }
+    }
+
+    // 4. Story Highlights & Frames
+    if (!result.circuit_breaker_triggered) {
+      await sleepJitter();
+      setStatus("4/5 Collecting story highlights...");
+      const trayJson = await safeFetchJson(`https://www.instagram.com/api/v1/highlights/${pk}/highlights_tray/`);
+      const trays = trayJson?.tray || [];
+      result.highlights = trays.map((t) => ({
+        id: String(t.id || ""),
+        title: t.title || "Highlight",
+        cover_url: t.cover_media?.cropped_image_version?.url || "",
+        media_count: t.media_count || 0,
+      }));
+      updateStats(result);
+
+      const topTrays = trays.slice(0, cfg.maxHighlightTrays);
+      for (let i = 0; i < topTrays.length; i += 4) {
+        if (result.circuit_breaker_triggered) break;
+        const chunk = topTrays.slice(i, i + 4);
+        const idsParam = chunk.map((t) => encodeURIComponent(t.id)).join("&reel_ids=");
+        await sleepJitter();
+        setStatus(`4/5 Fetching story frames (${Math.min(i + 4, topTrays.length)}/${topTrays.length} trays)...`);
+        const reelJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/reels_media/?reel_ids=${idsParam}`);
+        const reelsMap = reelJson?.reels || {};
+        for (const [rid, rObj] of Object.entries(reelsMap)) {
+          const cleanRid = rid.replace("highlight:", "");
+          const matchedTray = trays.find((t) => String(t.id).replace("highlight:", "") === cleanRid);
+          const hTitle = matchedTray?.title || "Highlight";
+          for (const item of (rObj?.items || [])) {
+            item.reel_id = cleanRid;
+            item.highlight_title = hTitle;
+            result.highlight_items.push(item);
+          }
+        }
+        updateStats(result);
+      }
+    }
+
+    // 5. Comments Sampling (Target's recent posts + tagged posts)
+    if (!result.circuit_breaker_triggered) {
+      await sleepJitter();
+      setStatus("5/5 Sampling recent posts & comments...");
+      const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=6`);
+      const ownPosts = feedJson?.items || [];
+
+      const postsToCheck = [];
+      for (const op of ownPosts) {
+        if ((op.comment_count || 0) > 0) {
+          postsToCheck.push({
+            id: String(op.pk || op.id || ""),
+            code: op.code || "",
+            author: username,
+            caption: op.caption?.text || "",
+            image: op.image_versions2?.candidates?.[0]?.url || "",
+          });
+        }
+      }
+      for (const tp of result.tagged_posts) {
+        if ((tp.comment_count || 0) > 0) {
+          postsToCheck.push({
+            id: String(tp.pk || tp.id || ""),
+            code: tp.code || "",
+            author: tp.user?.username || "unknown",
+            caption: tp.caption?.text || "",
+            image: tp.image_versions2?.candidates?.[0]?.url || "",
+          });
+        }
+      }
+
+      const cappedPosts = postsToCheck.slice(0, cfg.maxCommentPosts);
+      for (let idx = 0; idx < cappedPosts.length; idx++) {
+        if (result.circuit_breaker_triggered) break;
+        const pInfo = cappedPosts[idx];
+        if (!pInfo.id) continue;
+        await sleepJitter(1500, 2400);
+        setStatus(`5/5 Auditing comments on post ${idx + 1}/${cappedPosts.length}...`);
+        const cJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${pInfo.id}/comments/?can_support_threading=true`);
+        for (const c of (cJson?.comments || [])) {
+          result.comments.push({
+            text: c.text || "",
+            author: c.user?.username || "",
+            author_full_name: c.user?.full_name || "",
+            author_pic: c.user?.profile_pic_url || "",
+            post_code: pInfo.code,
+            post_author: pInfo.author,
+            post_caption: pInfo.caption,
+            post_image: pInfo.image,
+            created_at: c.created_at,
+          });
+        }
+        updateStats(result);
+      }
+    }
+
+    // Done
+    window.__OSINTGPT_LAST_COLLECTION__ = result;
+    const jsonStr = JSON.stringify(result);
+
+    if (typeof cfg.onComplete === "function") {
+      setStatus("✅ Collection complete! Syncing to OsintGpt...", "#10b981");
+      cfg.onComplete(result);
+    } else if (typeof chrome !== "undefined" && chrome.runtime && typeof chrome.runtime.sendMessage === "function") {
+      setStatus("✅ Collection complete! Sending directly to OsintGpt...", "#10b981");
+      chrome.runtime.sendMessage({ type: "OSINTGPT_IG_COLLECTED", payload: result }, (resp) => {
+        if (resp && resp.ok) {
+          setStatus("✅ Synced! Opening OsintGpt dossier...", "#10b981");
+        } else {
+          setStatus("⚠️ Sync warning: " + (resp?.error || "Check OsintGpt server URL"), "#f59e0b");
+        }
+      });
+    } else {
+      let copied = false;
+      if (cfg.autoClipboard && navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(jsonStr);
+          copied = true;
+        } catch (_) {}
+      }
+
+      setStatus(
+        result.circuit_breaker_triggered
+          ? `⚠️ Paused safely (${result.circuit_breaker_reason}). Partial data ready!`
+          : copied
+            ? "✅ Done! JSON copied to clipboard — paste in OsintGpt!"
+            : "✅ Done! Click 'Copy JSON' below and paste in OsintGpt.",
+        result.circuit_breaker_triggered ? "#f59e0b" : "#10b981"
+      );
+
+      const actionsEl = document.getElementById("og-hud-actions");
+      if (actionsEl) {
+        actionsEl.style.display = "flex";
+        const copyBtn = document.createElement("button");
+        copyBtn.textContent = copied ? "✓ Copied JSON (Copy Again)" : "📋 Copy Collected JSON";
+        copyBtn.style.cssText = "flex:1;padding:7px 10px;background:#10b981;color:#0f172a;font-weight:700;border:none;border-radius:6px;cursor:pointer;font-size:11px";
+        copyBtn.onclick = async () => {
+          try {
+            await navigator.clipboard.writeText(jsonStr);
+            copyBtn.textContent = "✓ Copied!";
+          } catch (_) {
+            window.prompt("Copy this JSON (Cmd+C / Ctrl+C):", jsonStr);
+          }
+        };
+        actionsEl.appendChild(copyBtn);
+      }
+    }
+  } finally {
+    window.__OSINTGPT_COLLECTING__ = false;
+  }
+})();

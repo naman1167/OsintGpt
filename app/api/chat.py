@@ -104,6 +104,11 @@ class SetInstagramSessionRequest(BaseModel):
     conversation_id: str | None = Field(None, description="Optional active conversation ID to enrich")
 
 
+class IgCollectorIngestRequest(BaseModel):
+    collector_data: dict[str, Any] = Field(..., description="JSON payload captured by browser-side safe collector")
+    conversation_id: str | None = Field(None, description="Optional active conversation ID to attach results to")
+
+
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
 
@@ -360,6 +365,26 @@ def _get_or_restore_conversation(
                         safe_to_process=True,
                     )
                 )
+
+    # Rehydrate structured intelligence cards from persisted SQLite message metadata
+    try:
+        hist_msgs = msg_repo.list_by_conversation(conversation_id, db=db)
+        for hm in reversed(hist_msgs):
+            meta = hm.get("metadata") or {}
+            if isinstance(meta, dict) and meta:
+                for field_key, attr_name in (
+                    ("social_graph", "last_social_graph"),
+                    ("interest_profile", "last_interest_profile"),
+                    ("engagement", "last_engagement"),
+                    ("highlights", "last_highlights"),
+                    ("chrono_timeline", "last_chrono_timeline"),
+                ):
+                    if meta.get(field_key) and not getattr(state, attr_name, None):
+                        setattr(state, attr_name, meta[field_key])
+                if any(getattr(state, a, None) for a in ("last_interest_profile", "last_engagement")):
+                    break
+    except Exception:
+        pass
 
     _ACTIVE_CONVERSATIONS[conversation_id] = state
     return state
@@ -1506,6 +1531,128 @@ async def set_instagram_session_endpoint(
             }
 
     return res_payload
+
+
+@router.post("/ingest-ig-collector", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def ingest_ig_collector_endpoint(
+    req: IgCollectorIngestRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Ingests browser-collected Instagram JSON (following, tagged posts, comments,
+    highlights) captured inside the user's real browser session without risking
+    server-side cookie bans, then runs full AI enrichment and returns UI cards.
+    """
+    from app.core.instagram_collector_ingest import ingest_browser_collected_instagram_data
+
+    if not req.collector_data or not isinstance(req.collector_data, dict):
+        raise HTTPException(status_code=400, detail="collector_data JSON object is required")
+
+    enriched = await ingest_browser_collected_instagram_data(req.collector_data)
+    target_username = enriched["username"]
+    ws_id = get_workspace_id(request)
+
+    if req.conversation_id:
+        state = _get_or_restore_conversation(req.conversation_id, db, request)
+        conv_id = req.conversation_id
+    else:
+        case = Case(
+            title=f"IG Safe Collector: @{target_username}",
+            purpose="Browser-Native OSINT",
+            authorization_acknowledged=True,
+        )
+        db.add(case)
+        db.commit()
+        db.refresh(case)
+        conv_doc = conv_repo.create(
+            title=f"Target: @{target_username}",
+            purpose="Browser-Native OSINT",
+            initial_message=f"Safe browser-collected Instagram recon for @{target_username}",
+            case_id=case.id,
+            workspace_id=ws_id,
+            db=db,
+        )
+        conv_id = conv_doc["conversation_id"]
+        state = InvestigationChatState(
+            conversation_id=conv_id,
+            case_id=case.id,
+            user_objective=f"Safe browser-collected Instagram recon for @{target_username}",
+            status="done",
+            primary_vector="instagram",
+        )
+        _ACTIVE_CONVERSATIONS[conv_id] = state
+        msg_repo.add_message(
+            conv_id,
+            "user",
+            f"Safe browser-collected Instagram recon for @{target_username}",
+            case_id=case.id,
+            message_type="initial",
+            db=db,
+        )
+
+    # Sync target handle clue into state & SQLite
+    state.primary_vector = "instagram"
+    existing_norms = {c.normalized_value for c in state.extracted_clues}
+    if target_username and target_username.lower() not in existing_norms:
+        state.extracted_clues.insert(
+            0,
+            ExtractedClue(
+                type="username",
+                raw_value=target_username,
+                normalized_value=target_username.lower(),
+                platform="instagram",
+                safe_to_process=True,
+                rationale="Collected via Safe Browser Bridge",
+            ),
+        )
+        if state.case_id:
+            import hashlib
+            c_hash = hashlib.sha256(target_username.lower().encode()).hexdigest()
+            if not db.query(TargetInput).filter(TargetInput.case_id == state.case_id, TargetInput.sha256 == c_hash).first():
+                db.add(TargetInput(
+                    case_id=state.case_id,
+                    type="username",
+                    original_value=target_username,
+                    normalized_value=target_username.lower(),
+                    sha256=c_hash,
+                ))
+                try:
+                    db.commit()
+                except Exception:
+                    db.rollback()
+
+    state.status = "done"
+    state.activity_log = enriched.get("activity", [])
+    if enriched.get("social_graph"):
+        state.last_social_graph = enriched["social_graph"]
+    if enriched.get("interest_profile"):
+        state.last_interest_profile = enriched["interest_profile"]
+    if enriched.get("engagement"):
+        state.last_engagement = enriched["engagement"]
+    if enriched.get("highlights"):
+        state.last_highlights = enriched["highlights"]
+    if enriched.get("chrono_timeline"):
+        state.last_chrono_timeline = enriched["chrono_timeline"]
+
+    ai_msg = enriched["message"]
+    msg_meta = {
+        "source": "safe_browser_collector",
+        "social_graph": enriched.get("social_graph"),
+        "interest_profile": enriched.get("interest_profile"),
+        "engagement": enriched.get("engagement"),
+        "highlights": enriched.get("highlights"),
+        "chrono_timeline": enriched.get("chrono_timeline"),
+    }
+    msg_repo.add_message(conv_id, "ai", ai_msg, case_id=state.case_id, metadata=msg_meta, db=db)
+    conv_repo.update(conv_id, {"phase": "done"})
+
+    res = _build_state_response(state, message=ai_msg)
+    res["phase"] = "done"
+    res["activity"] = enriched.get("activity", [])
+    res["suggested_followups"] = enriched.get("suggested_followups", [])
+    res["clues"] = enriched.get("clues", [])
+    return res
 
 
 @router.post("/conversations/{conversation_id}/approve", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])

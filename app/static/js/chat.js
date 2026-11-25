@@ -3095,32 +3095,63 @@ function openInstagramSessionModal() {
     modal.id = "ig-session-modal";
     modal.className = "session-modal-backdrop";
     modal.innerHTML = `
-      <div class="session-modal-card">
+      <div class="session-modal-card" style="max-width:560px;width:94%">
         <div class="session-modal-header">
           <div style="display:flex;align-items:center;gap:0.5rem">
-            <span style="font-size:1.2rem">🔑</span>
-            <span style="font-weight:700;font-size:0.95rem;color:var(--text-primary)">Connect Instagram Session</span>
+            <span style="font-size:1.2rem">🛡️</span>
+            <span style="font-weight:700;font-size:0.95rem;color:var(--text-primary)">Safe Instagram Collector & Session Bridge</span>
           </div>
           <button type="button" class="session-modal-close" onclick="closeInstagramSessionModal()">✕</button>
         </div>
-        <div class="session-modal-body">
-          <p style="font-size:0.8rem;color:var(--text-secondary);margin-bottom:0.75rem;line-height:1.4">
-            Instagram blocks following lists on unauthenticated requests. Paste your browser <code>sessionid</code> cookie below to unlock 100% full following crawling and deep interest profiling:
+        <div style="display:flex;gap:0.4rem;padding:0.6rem 1rem 0;border-bottom:1px solid var(--border)">
+          <button type="button" id="ig-tab-btn-safe" onclick="switchIgModalTab('safe')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:700;border:none;border-bottom:2px solid #10b981;background:transparent;color:#10b981;cursor:pointer">🛡️ Safe Browser Collector (Ban-Proof)</button>
+          <button type="button" id="ig-tab-btn-cookie" onclick="switchIgModalTab('cookie')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);cursor:pointer">🔑 Legacy Session Cookie</button>
+        </div>
+        <div class="session-modal-body" id="ig-tab-safe">
+          <p style="font-size:0.78rem;color:var(--text-secondary);margin-bottom:0.65rem;line-height:1.45">
+            Aapke logged-in Chrome browser ke andar se hi gently <b>Following, Tagged Posts, Highlights &amp; Comments</b> collect karta hai (Real Chrome TLS + Home IP + Auto Circuit Breaker = <b>Near-Zero Ban Risk</b>).
+          </p>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:0.5rem;margin-bottom:0.7rem">
+            <label style="font-size:0.72rem;color:var(--text-muted)">
+              Following Pages (25/page):
+              <input type="number" id="ig-cap-pages" value="6" min="1" max="20" style="width:100%;margin-top:0.2rem;padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text-primary);font-size:0.78rem">
+            </label>
+            <label style="font-size:0.72rem;color:var(--text-muted)">
+              Max Comment Posts:
+              <input type="number" id="ig-cap-comments" value="8" min="1" max="20" style="width:100%;margin-top:0.2rem;padding:0.35rem 0.5rem;border:1px solid var(--border);border-radius:4px;background:var(--bg-card);color:var(--text-primary);font-size:0.78rem">
+            </label>
+          </div>
+          <div style="background:var(--bg-secondary, rgba(0,0,0,0.2));border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.75rem;font-size:0.74rem;color:var(--text-muted);margin-bottom:0.75rem;line-height:1.45">
+            <b>Kaise Use Karein (2 Easy Options):</b><br>
+            1. <b>Console Method:</b> <code>instagram.com/target_handle</code> kholein → Neeche <b>Copy Collector Script</b> click karein → IG tab me <code>Cmd+Opt+J</code> (Console) me paste + Enter karein. Done hote hi JSON auto-copy hoga.<br>
+            2. <b>1-Click Extension:</b> Repo ka <code>extension/</code> folder Chrome me load karein (<i>Load unpacked</i>) to auto-sync bina copy-paste ke!
+          </div>
+          <div style="display:flex;gap:0.5rem;margin-bottom:0.75rem">
+            <button type="button" id="ig-copy-snippet-btn" onclick="copySafeCollectorSnippet()" style="flex:1;padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:700;border:1px solid rgba(16,185,129,0.45);border-radius:6px;background:rgba(16,185,129,0.12);color:#10b981;cursor:pointer">📋 Copy Safe Collector Script</button>
+            <button type="button" onclick="pasteFromClipboardToCollector()" style="padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:600;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);cursor:pointer">📥 Paste Clipboard</button>
+          </div>
+          <textarea id="ig-collector-json-input" rows="4" placeholder='Collector complete hone ke baad JSON yahan paste karein {"username": "...", "following": [...], ...}' style="width:100%;box-sizing:border-box;padding:0.55rem 0.7rem;font-size:0.76rem;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none;margin-bottom:0.65rem;resize:vertical"></textarea>
+          <div id="ig-collector-status" style="font-size:0.78rem;margin-bottom:0.65rem;display:none"></div>
+          <div style="display:flex;justify-content:flex-end;gap:0.5rem">
+            <button type="button" class="btn-cancel" onclick="closeInstagramSessionModal()" style="padding:0.45rem 0.85rem;font-size:0.78rem;border:1px solid var(--border);border-radius:5px;background:transparent;color:var(--text-secondary);cursor:pointer">Cancel</button>
+            <button type="button" onclick="submitCollectorJson()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:#10b981;color:#0f172a;cursor:pointer">⚡ Analyze &amp; Render Intelligence</button>
+          </div>
+        </div>
+        <div class="session-modal-body" id="ig-tab-cookie" style="display:none">
+          <p style="font-size:0.78rem;color:#fbbf24;margin-bottom:0.65rem;line-height:1.4">
+            ⚠️ <b>Warning:</b> Server-side <code>sessionid</code> queries par Meta aggressive rate-limiting/checkpoint laga sakta hai. Ban se bachne ke liye <b>Safe Browser Collector</b> tab recommend kiya jata hai.
           </p>
           <div style="background:var(--bg-secondary, rgba(0,0,0,0.2));border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.8rem;font-size:0.75rem;color:var(--text-muted);margin-bottom:0.85rem;line-height:1.4">
-            <b>3 Easy Steps (Takes 10s):</b><br>
-            1. Chrome/Safari mein <code>instagram.com</code> open karein (login status me).<br>
-            2. <code>F12</code> dabayein → <b>Application</b> tab → <b>Cookies</b> → <code>instagram.com</code>.<br>
-            3. <code>sessionid</code> ki value copy karke neeche paste karein.
+            <b>3 Easy Steps:</b><br>
+            1. Chrome/Safari mein <code>instagram.com</code> open karein.<br>
+            2. <code>F12</code> → <b>Application</b> → <b>Cookies</b> → <code>instagram.com</code>.<br>
+            3. <code>sessionid</code> copy karke neeche paste karein.
           </div>
           <input type="text" id="ig-session-input" placeholder="Paste sessionid cookie e.g. 123456789%3AabcXYZ..." style="width:100%;box-sizing:border-box;padding:0.6rem 0.75rem;font-size:0.82rem;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none;margin-bottom:0.85rem">
           <div id="ig-session-status" style="font-size:0.78rem;margin-bottom:0.75rem;display:none"></div>
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:0.5rem">
-            <a href="https://www.instagram.com/auth_platform/?apc=Adp2iiXDIRmuZkHDQzwtDgASoqbwjpZp0BOLL0OxHWpYUTMThI45er0bKViVbmebTYNjhkUqdSPG-QCJ8Yxq0n5lanHQFYRIZQ0tVfUMw-OMTxUuNVG-YKQeogtGLY0cpuFFRdOWAuv1cxmUxaDtDSsHgX2NGWaNtnd-hB7jIaODlLbrrBQtMm7ekEHsoRcPHJevjDozHZbYpasdyr8mjgx7FTxNUPCr0kUth5qhx3ZXCMHi99UZPfJ1c2uzpeo77ublazftgSPMh3LA88WHevRqqmXnio4WXa-tiQN89PPnNZH8Tnwjbr0pI35DL9XouNT8F1XM9UCbPnaczTYvwRpgPhqAaq44y3LDYV854GYnAEBOQirn94nNLyBq07xQaM5WOU3WpnWuGhCWndbHnjHDrBI0sxCzAMe3C-VPpeWM3NU69ablPyfJCJaPBpyme44mVLGBWA4B7sELXqSUCRHXytEEsVs-r5NPYcvd7pn3VswCKs2rCFYOUbzz4aRPZPOEHf1WZlvzEhIv3ML6BQjSDbfnmMrdue3vPGj763B5JNzuiQXX3oj1QuWZcS51DCSaN9CtgPacU5CRfGSjM5gXxg3NNHcRJE9Wmt7CPQ" target="_blank" style="font-size:0.74rem;color:var(--cyan);text-decoration:none">🔓 Burner Checkpoint Link</a>
-            <div style="display:flex;gap:0.5rem">
-              <button type="button" class="btn-cancel" onclick="closeInstagramSessionModal()" style="padding:0.45rem 0.85rem;font-size:0.78rem;border:1px solid var(--border);border-radius:5px;background:transparent;color:var(--text-secondary);cursor:pointer">Cancel</button>
-              <button type="button" class="btn-save-session" onclick="submitInstagramSession()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:var(--cyan, #00d9ff);color:#0f172a;cursor:pointer">Save & Connect</button>
-            </div>
+          <div style="display:flex;align-items:center;justify-content:flex-end;gap:0.5rem">
+            <button type="button" class="btn-cancel" onclick="closeInstagramSessionModal()" style="padding:0.45rem 0.85rem;font-size:0.78rem;border:1px solid var(--border);border-radius:5px;background:transparent;color:var(--text-secondary);cursor:pointer">Cancel</button>
+            <button type="button" class="btn-save-session" onclick="submitInstagramSession()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:var(--cyan, #00d9ff);color:#0f172a;cursor:pointer">Save &amp; Connect</button>
           </div>
         </div>
       </div>
@@ -3128,8 +3159,123 @@ function openInstagramSessionModal() {
     document.body.appendChild(modal);
   }
   modal.style.display = "flex";
-  const inp = document.getElementById("ig-session-input");
-  if (inp) { inp.focus(); }
+}
+
+function switchIgModalTab(tab) {
+  const safeBody = document.getElementById("ig-tab-safe");
+  const cookieBody = document.getElementById("ig-tab-cookie");
+  const safeBtn = document.getElementById("ig-tab-btn-safe");
+  const cookieBtn = document.getElementById("ig-tab-btn-cookie");
+  if (!safeBody || !cookieBody) return;
+  if (tab === "cookie") {
+    safeBody.style.display = "none";
+    cookieBody.style.display = "block";
+    if (safeBtn) { safeBtn.style.borderBottomColor = "transparent"; safeBtn.style.color = "var(--text-muted)"; }
+    if (cookieBtn) { cookieBtn.style.borderBottomColor = "var(--cyan, #00d9ff)"; cookieBtn.style.color = "var(--cyan, #00d9ff)"; }
+  } else {
+    safeBody.style.display = "block";
+    cookieBody.style.display = "none";
+    if (safeBtn) { safeBtn.style.borderBottomColor = "#10b981"; safeBtn.style.color = "#10b981"; }
+    if (cookieBtn) { cookieBtn.style.borderBottomColor = "transparent"; cookieBtn.style.color = "var(--text-muted)"; }
+  }
+}
+
+async function copySafeCollectorSnippet() {
+  const btn = document.getElementById("ig-copy-snippet-btn");
+  const statusEl = document.getElementById("ig-collector-status");
+  const pages = Math.max(1, Math.min(20, parseInt(document.getElementById("ig-cap-pages")?.value || "6", 10) || 6));
+  const cmtPosts = Math.max(1, Math.min(20, parseInt(document.getElementById("ig-cap-comments")?.value || "8", 10) || 8));
+
+  try {
+    const resp = await fetch("/static/js/ig_safe_collector.js?v=1");
+    if (!resp.ok) throw new Error("Failed to load collector script");
+    const scriptBody = await resp.text();
+    const snippet = `window.__OSINTGPT_COLLECTOR_CONFIG__ = { maxFollowingPages: ${pages}, maxCommentPosts: ${cmtPosts} };\n${scriptBody}`;
+    await navigator.clipboard.writeText(snippet);
+    if (btn) btn.textContent = "✓ Script Copied! Paste in IG Console";
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "#10b981";
+      statusEl.textContent = "✅ Collector script copied! Ab Instagram profile tab ke Console me paste karein.";
+    }
+    setTimeout(() => { if (btn) btn.textContent = "📋 Copy Safe Collector Script"; }, 3000);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "var(--red, #ef4444)";
+      statusEl.textContent = "❌ Copy failed: " + err.message;
+    }
+  }
+}
+
+async function pasteFromClipboardToCollector() {
+  const ta = document.getElementById("ig-collector-json-input");
+  const statusEl = document.getElementById("ig-collector-status");
+  try {
+    const txt = await navigator.clipboard.readText();
+    if (ta && txt) ta.value = txt;
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "#fbbf24";
+      statusEl.textContent = "⚠️ Clipboard read permission denied — box me manually Cmd+V / Ctrl+V karein.";
+    }
+  }
+}
+
+async function submitCollectorJson() {
+  const ta = document.getElementById("ig-collector-json-input");
+  const statusEl = document.getElementById("ig-collector-status");
+  if (!ta || !ta.value.trim()) return;
+
+  let parsed;
+  try {
+    parsed = JSON.parse(ta.value.trim());
+  } catch (e) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "var(--red, #ef4444)";
+      statusEl.textContent = "❌ Invalid JSON. Make sure you pasted the complete output from the Safe Collector.";
+    }
+    return;
+  }
+
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.style.color = "var(--cyan)";
+    statusEl.textContent = "⏳ Running AI Persona, Vision Forensics & Network Graph enrichment...";
+  }
+
+  try {
+    const res = await fetch("/api/chat/ingest-ig-collector", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        collector_data: parsed,
+        conversation_id: State.conversationId || null,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || "Ingestion failed");
+
+    if (data.conversation_id) {
+      State.conversationId = data.conversation_id;
+      try {
+        window.history.replaceState(null, "", `/chat?c=${data.conversation_id}`);
+        loadConversationsList();
+      } catch (_) {}
+    }
+    if (Dom.welcomeState) Dom.welcomeState.style.display = "none";
+
+    closeInstagramSessionModal();
+    await handleServerResponse(data);
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "var(--red, #ef4444)";
+      statusEl.textContent = "❌ Error: " + err.message;
+    }
+  }
 }
 
 function closeInstagramSessionModal() {
@@ -3193,6 +3339,10 @@ async function submitInstagramSession() {
 window.openInstagramSessionModal = openInstagramSessionModal;
 window.closeInstagramSessionModal = closeInstagramSessionModal;
 window.submitInstagramSession = submitInstagramSession;
+window.switchIgModalTab = switchIgModalTab;
+window.copySafeCollectorSnippet = copySafeCollectorSnippet;
+window.pasteFromClipboardToCollector = pasteFromClipboardToCollector;
+window.submitCollectorJson = submitCollectorJson;
 
 // ────────────────────────────────────────────────────────────────
 // Chat History Sidebar (ChatGPT / Antigravity Style)

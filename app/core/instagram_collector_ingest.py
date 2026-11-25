@@ -1,0 +1,703 @@
+"""
+Browser-Side Safe Instagram Collector Normalization & Enrichment Service.
+
+Accepts JSON captured natively inside the user's logged-in browser tab on
+instagram.com (via Bookmarklet, DevTools Console snippet, or Chrome Extension)
+and runs OsintGpt's full intelligence pipeline without ever sending raw session
+cookies or making private API calls from Python.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import datetime
+import logging
+import re
+import urllib.parse
+from typing import Any
+
+from app.core.celebrity_detector import classify_following_list
+from app.core.engagement_analyzer import (
+    analyze_comments_activity,
+    analyze_likes_metrics,
+    build_d3_network_payload,
+)
+from app.core.instagram_chrono_locator import resolve_coordinates
+from app.core.instagram_highlights_extractor import (
+    classify_highlight_title,
+    generate_highlight_reverse_search_urls,
+)
+from app.core.instagram_tagged_and_comments_hunter import (
+    generate_tagged_reverse_search_urls,
+    synthesize_tagged_and_comments_ledger,
+)
+from app.core.interest_profiler import build_interest_profile
+from app.core.vision_forensics import analyze_instagram_media_item
+
+logger = logging.getLogger(__name__)
+
+
+def _format_utc(ts: Any) -> str:
+    """Format a UNIX epoch timestamp or ISO string into a consistent UTC string."""
+    if not ts:
+        return "Recent"
+    if isinstance(ts, (int, float)) and ts > 0:
+        try:
+            dt = datetime.datetime.fromtimestamp(ts, tz=datetime.timezone.utc)
+            return dt.strftime("%Y-%m-%d %H:%M:%S UTC")
+        except Exception:
+            return "Recent"
+    return str(ts)
+
+
+def _normalize_profile(raw_profile: dict[str, Any], fallback_username: str) -> dict[str, Any]:
+    """Normalize web_profile_info or simplified profile dict."""
+    user = raw_profile.get("data", {}).get("user") if isinstance(raw_profile.get("data"), dict) else raw_profile
+    if not isinstance(user, dict):
+        user = {}
+
+    uname = str(user.get("username") or fallback_username or "target").strip().lstrip("@").lower()
+    pk = str(user.get("id") or user.get("pk") or "")
+    follower_count = (
+        (user.get("edge_followed_by") or {}).get("count")
+        if isinstance(user.get("edge_followed_by"), dict)
+        else user.get("follower_count", 0)
+    )
+    following_count = (
+        (user.get("edge_follow") or {}).get("count")
+        if isinstance(user.get("edge_follow"), dict)
+        else user.get("following_count", 0)
+    )
+
+    return {
+        "username": uname,
+        "pk": pk,
+        "full_name": str(user.get("full_name") or ""),
+        "biography": str(user.get("biography") or user.get("bio") or ""),
+        "external_url": str(user.get("external_url") or ""),
+        "follower_count": int(follower_count or 0),
+        "following_count": int(following_count or 0),
+        "is_private": bool(user.get("is_private", False)),
+        "is_verified": bool(user.get("is_verified", False)),
+        "profile_pic_url": str(user.get("profile_pic_url_hd") or user.get("profile_pic_url") or ""),
+    }
+
+
+def _normalize_following(raw_following: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Deduplicate and normalize browser-collected following accounts."""
+    seen: set[str] = set()
+    accounts: list[dict[str, Any]] = []
+    for item in raw_following or []:
+        if isinstance(item, str):
+            uname = item.strip().lstrip("@").lower()
+            if uname and uname not in seen:
+                seen.add(uname)
+                accounts.append({"username": uname, "full_name": "", "is_verified": False, "is_private": False})
+            continue
+        if not isinstance(item, dict):
+            continue
+        uname = str(item.get("username") or "").strip().lstrip("@").lower()
+        if not uname or uname in seen:
+            continue
+        seen.add(uname)
+        accounts.append({
+            "username": uname,
+            "full_name": str(item.get("full_name") or ""),
+            "follower_count": item.get("follower_count"),
+            "is_verified": bool(item.get("is_verified", False)),
+            "is_private": bool(item.get("is_private", False)),
+        })
+    return accounts
+
+
+def _normalize_tagged_posts(raw_tagged: list[dict[str, Any]], target_username: str) -> list[dict[str, Any]]:
+    """Normalize raw usertags feed items into OsintGpt's tagged candid schema."""
+    clean_target = target_username.strip().lower().lstrip("@")
+    tagged_posts: list[dict[str, Any]] = []
+
+    for it in raw_tagged or []:
+        if not isinstance(it, dict):
+            continue
+        pk = str(it.get("pk") or it.get("id") or "")
+        code = str(it.get("code") or "")
+        post_url = str(it.get("post_url") or (f"https://www.instagram.com/p/{code}/" if code else ""))
+
+        author_obj = it.get("user") if isinstance(it.get("user"), dict) else it.get("author")
+        if isinstance(author_obj, dict):
+            author_uname = str(author_obj.get("username") or "unknown")
+            author_name = str(author_obj.get("full_name") or "")
+            author_pic = str(author_obj.get("profile_pic_url") or "")
+            author_pk = str(author_obj.get("pk") or "")
+        else:
+            author_uname = str(author_obj or "unknown")
+            author_name = ""
+            author_pic = ""
+            author_pk = ""
+
+        ts = it.get("taken_at") or it.get("timestamp")
+        dt_str = it.get("taken_at_utc") or _format_utc(ts)
+
+        cap_data = it.get("caption")
+        if isinstance(cap_data, dict):
+            caption_text = str(cap_data.get("text") or "")
+        else:
+            caption_text = str(cap_data or "")
+
+        loc_data = it.get("location")
+        loc_name = ""
+        lat = None
+        lng = None
+        maps_url = ""
+        if isinstance(loc_data, dict):
+            loc_name = str(loc_data.get("name") or loc_data.get("address") or "")
+            lat = loc_data.get("lat") or loc_data.get("latitude")
+            lng = loc_data.get("lng") or loc_data.get("longitude")
+            if lat and lng:
+                maps_url = f"https://www.google.com/maps?q={lat},{lng}"
+            elif loc_name:
+                maps_url = f"https://www.google.com/maps/search/?api=1&query={urllib.parse.quote(loc_name)}"
+
+        # Image & video URLs
+        img_url = str(it.get("image_url") or "")
+        if not img_url:
+            cands = (it.get("image_versions2") or {}).get("candidates") or []
+            if cands and isinstance(cands[0], dict):
+                img_url = str(cands[0].get("url") or "")
+            elif it.get("carousel_media") and isinstance(it["carousel_media"], list):
+                c_cands = (it["carousel_media"][0].get("image_versions2") or {}).get("candidates") or []
+                if c_cands:
+                    img_url = str(c_cands[0].get("url") or "")
+
+        vid_url = str(it.get("video_url") or "")
+        if not vid_url:
+            vids = it.get("video_versions") or []
+            if vids and isinstance(vids[0], dict):
+                vid_url = str(vids[0].get("url") or "")
+        is_video = bool(it.get("is_video") or vid_url or it.get("media_type") == 2)
+
+        # Co-tagged users
+        co_tagged: list[dict[str, Any]] = []
+        raw_co = it.get("co_tagged_users")
+        if isinstance(raw_co, list):
+            for u in raw_co:
+                if isinstance(u, dict) and u.get("username"):
+                    co_tagged.append(u)
+                elif isinstance(u, str) and u:
+                    co_tagged.append({"username": u, "is_target": u.lower() == clean_target})
+        else:
+            for tag_entry in ((it.get("usertags") or {}).get("in") or []):
+                u_obj = tag_entry.get("user") or {}
+                t_uname = u_obj.get("username")
+                if t_uname:
+                    co_tagged.append({
+                        "username": t_uname,
+                        "full_name": u_obj.get("full_name") or "",
+                        "pk": str(u_obj.get("pk") or ""),
+                        "is_target": t_uname.lower() == clean_target,
+                    })
+
+        tagged_posts.append({
+            "pk": pk,
+            "code": code,
+            "post_url": post_url,
+            "author": {
+                "username": author_uname,
+                "full_name": author_name,
+                "pk": author_pk,
+                "profile_pic_url": author_pic,
+            },
+            "taken_at": ts,
+            "taken_at_utc": dt_str,
+            "location": {
+                "name": loc_name,
+                "lat": lat,
+                "lng": lng,
+                "maps_url": maps_url,
+            },
+            "caption": caption_text,
+            "image_url": img_url,
+            "video_url": vid_url,
+            "is_video": is_video,
+            "likes": int(it.get("like_count") or it.get("likes") or 0),
+            "comments_count": int(it.get("comment_count") or it.get("comments_count") or 0),
+            "co_tagged_users": co_tagged,
+            "reverse_search": generate_tagged_reverse_search_urls(img_url),
+            "vision": it.get("vision"),
+        })
+
+    return tagged_posts
+
+
+def _normalize_comments(
+    raw_comments: list[dict[str, Any]],
+    target_username: str,
+    full_name: str = "",
+) -> list[dict[str, Any]]:
+    """Normalize raw comment entries and flag target-authored & peer-mention rows."""
+    clean_target = target_username.strip().lower().lstrip("@")
+    candidate_names: set[str] = {clean_target}
+    for w in re.findall(r"[a-zA-Z]{3,}", clean_target):
+        candidate_names.add(w.lower())
+    if full_name:
+        for fn in re.findall(r"[a-zA-Z]{3,}", full_name):
+            candidate_names.add(fn.lower())
+
+    mined: list[dict[str, Any]] = []
+    seen_keys: set[tuple[str, str, str]] = set()
+
+    for c in raw_comments or []:
+        if not isinstance(c, dict):
+            continue
+        c_text = str(c.get("text") or "").strip()
+        if not c_text:
+            continue
+        c_author = str(
+            c.get("author")
+            or (c.get("user") or {}).get("username")
+            or ""
+        ).strip().lstrip("@")
+        p_code = str(c.get("post_code") or "")
+        key = (c_author.lower(), c_text, p_code)
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+
+        is_target = bool(c.get("is_target")) or (c_author.lower() == clean_target)
+        c_low = c_text.lower()
+        is_mention = bool(c.get("is_mention")) or (
+            any(name in c_low for name in candidate_names) or f"@{clean_target}" in c_low
+        )
+        p_author = str(c.get("post_author") or "").strip().lstrip("@")
+        dt_str = c.get("created_at_utc") or _format_utc(c.get("created_at"))
+
+        mined.append({
+            "text": c_text,
+            "author": c_author,
+            "author_full_name": str(c.get("author_full_name") or (c.get("user") or {}).get("full_name") or ""),
+            "author_pic": str(c.get("author_pic") or (c.get("user") or {}).get("profile_pic_url") or ""),
+            "is_target": is_target,
+            "is_mention": is_mention,
+            "post_code": p_code,
+            "post_url": str(c.get("post_url") or (f"https://www.instagram.com/p/{p_code}/" if p_code else "")),
+            "post_author": p_author,
+            "post_caption": str(c.get("post_caption") or "")[:140],
+            "post_image": str(c.get("post_image") or ""),
+            "created_at_utc": dt_str,
+        })
+
+    return mined
+
+
+def _normalize_highlights(
+    raw_highlights: list[dict[str, Any]],
+    raw_items: list[dict[str, Any]],
+    target_username: str,
+) -> dict[str, Any]:
+    """Normalize story highlight trays and granular story frames into Highlights Dossier payload."""
+    clean_username = target_username.strip().lstrip("@")
+    highlights_list: list[dict[str, Any]] = []
+    inferred_clusters: set[str] = set()
+    title_by_reel: dict[str, str] = {}
+
+    for r in raw_highlights or []:
+        if not isinstance(r, dict):
+            continue
+        hid = str(r.get("id") or "")
+        title = str(r.get("title") or "Highlight")
+        cover = str(
+            r.get("cover_url")
+            or (r.get("cover_media") or {}).get("cropped_image_version", {}).get("url")
+            or ""
+        )
+        m_cnt = int(r.get("media_count") or 0)
+        cats = classify_highlight_title(title)
+        for cat in cats:
+            inferred_clusters.add(cat)
+        if hid:
+            title_by_reel[hid.replace("highlight:", "")] = title
+        highlights_list.append({
+            "id": hid,
+            "title": title,
+            "cover_url": cover,
+            "media_count": m_cnt,
+            "categories": cats,
+            "reverse_search": generate_highlight_reverse_search_urls(cover),
+            "items": [],
+        })
+
+    all_story_items: list[dict[str, Any]] = []
+    companion_stats: dict[str, dict[str, Any]] = {}
+    visited_locations: list[dict[str, Any]] = []
+    soundtracks: list[dict[str, str]] = []
+
+    for it in raw_items or []:
+        if not isinstance(it, dict):
+            continue
+        pk = str(it.get("pk") or it.get("id") or "")
+        ts = it.get("taken_at")
+        dt_str = it.get("taken_at_utc") or _format_utc(ts)
+        reel_id = str(it.get("reel_id") or "").replace("highlight:", "")
+        h_title = str(it.get("highlight_title") or title_by_reel.get(reel_id) or "Highlight")
+
+        loc = it.get("location") if isinstance(it.get("location"), dict) else {}
+        loc_name = str(it.get("location_name") or loc.get("name") or loc.get("address") or "")
+        maps_url = str(it.get("maps_url") or "")
+        if not maps_url and loc_name:
+            lat = loc.get("lat") or loc.get("latitude")
+            lng = loc.get("lng") or loc.get("longitude")
+            if lat and lng:
+                maps_url = f"https://www.google.com/maps?q={lat},{lng}"
+            else:
+                maps_url = f"https://www.google.com/maps/search/?api=1&query={urllib.parse.quote(loc_name)}"
+
+        # Tagged companions
+        tagged_companions: list[dict[str, Any]] = []
+        raw_comp = it.get("tagged_companions")
+        if isinstance(raw_comp, list):
+            for c in raw_comp:
+                if isinstance(c, dict) and c.get("username"):
+                    tagged_companions.append(c)
+        else:
+            for m in (it.get("reel_mentions") or []):
+                u = m.get("user") or {}
+                uname = u.get("username")
+                if uname:
+                    tagged_companions.append({
+                        "username": uname,
+                        "full_name": u.get("full_name") or "",
+                        "pk": str(u.get("pk") or u.get("id") or ""),
+                        "profile_pic_url": u.get("profile_pic_url") or "",
+                        "profile_url": f"https://www.instagram.com/{uname}/",
+                    })
+
+        for tc in tagged_companions:
+            cu = tc["username"]
+            if cu not in companion_stats:
+                companion_stats[cu] = {
+                    "username": cu,
+                    "full_name": tc.get("full_name", ""),
+                    "profile_url": tc.get("profile_url", f"https://www.instagram.com/{cu}/"),
+                    "count": 0,
+                    "highlights": set(),
+                    "latest_date": dt_str,
+                }
+            companion_stats[cu]["count"] += 1
+            companion_stats[cu]["highlights"].add(h_title)
+
+        if loc_name:
+            visited_locations.append({
+                "location": loc_name,
+                "maps_url": maps_url,
+                "timestamp": dt_str,
+                "highlight": h_title,
+            })
+
+        music_meta = it.get("music") if isinstance(it.get("music"), dict) else {}
+        if not music_meta and isinstance(it.get("music_metadata"), dict):
+            m_info = (it["music_metadata"].get("music_info") or {}).get("music_asset_info") or {}
+            if m_info.get("title"):
+                music_meta = {"title": m_info.get("title", ""), "artist": m_info.get("display_artist", "")}
+        if music_meta.get("title") and not any(s["title"] == music_meta["title"] for s in soundtracks):
+            soundtracks.append({"title": music_meta["title"], "artist": music_meta.get("artist", "")})
+
+        cands = (it.get("image_versions2") or {}).get("candidates") or []
+        img_url = str(it.get("image_url") or (cands[0].get("url") if cands else "") or "")
+        vids = it.get("video_versions") or []
+        vid_url = str(it.get("video_url") or (vids[0].get("url") if vids else "") or "")
+        is_video = bool(it.get("is_video") or vid_url or it.get("media_type") == 2)
+
+        all_story_items.append({
+            "pk": pk,
+            "taken_at": ts,
+            "taken_at_utc": dt_str,
+            "highlight_title": h_title,
+            "is_video": is_video,
+            "image_url": img_url,
+            "video_url": vid_url,
+            "location_name": loc_name,
+            "maps_url": maps_url,
+            "tagged_companions": tagged_companions,
+            "music": music_meta,
+            "reverse_search": generate_highlight_reverse_search_urls(img_url),
+            "vision": it.get("vision"),
+        })
+
+    sorted_companions = sorted(companion_stats.values(), key=lambda x: x["count"], reverse=True)
+    for c in sorted_companions:
+        c["highlights"] = list(c["highlights"])
+
+    return {
+        "username": clean_username,
+        "total_highlights": len(highlights_list),
+        "total_story_items": len(all_story_items),
+        "highlights": highlights_list,
+        "story_items": all_story_items,
+        "tagged_companions": sorted_companions,
+        "visited_locations": visited_locations,
+        "soundtracks": soundtracks,
+        "inferred_interests": list(inferred_clusters),
+    }
+
+
+async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]) -> dict[str, Any]:
+    """
+    Normalizes browser-collected Instagram JSON and executes server-side AI enrichment
+    (Interest Profiling, Vision Forensics, Network Graph, Chrono-Location Map, Briefing).
+    """
+    raw_profile = collector_data.get("profile") or {}
+    fallback_uname = str(collector_data.get("username") or "").strip().lstrip("@").lower()
+    profile = _normalize_profile(raw_profile, fallback_uname)
+    target_username = profile["username"]
+
+    following_accounts = _normalize_following(collector_data.get("following") or [])
+    tagged_posts = _normalize_tagged_posts(collector_data.get("tagged_posts") or [], target_username)
+    mined_comments = _normalize_comments(
+        collector_data.get("comments") or [],
+        target_username=target_username,
+        full_name=profile["full_name"],
+    )
+    highlights_payload = _normalize_highlights(
+        collector_data.get("highlights") or [],
+        collector_data.get("highlight_items") or [],
+        target_username=target_username,
+    )
+
+    # Run Gemini Vision enrichment on top 4 tagged candids if image URLs exist
+    vision_targets = [p for p in tagged_posts[:4] if p.get("image_url") and not p.get("vision")]
+    if vision_targets:
+        async def _enrich_tagged(p_obj: dict[str, Any]) -> None:
+            loc_name = (p_obj.get("location") or {}).get("name", "")
+            ctx = {
+                "username": target_username,
+                "date": p_obj.get("taken_at_utc", ""),
+                "location": loc_name,
+                "tagged": [u.get("username", "") for u in p_obj.get("co_tagged_users", [])],
+            }
+            try:
+                p_obj["vision"] = await analyze_instagram_media_item(p_obj["image_url"], context=ctx)
+            except Exception as ex:
+                logger.debug(f"[SafeCollectorIngest] Vision notice on tagged post: {ex}")
+
+        await asyncio.gather(*[_enrich_tagged(p) for p in vision_targets], return_exceptions=True)
+
+    # Synthesize Engagement + Network Graph
+    ledger = synthesize_tagged_and_comments_ledger(target_username, tagged_posts, mined_comments)
+    comments_analysis = analyze_comments_activity(
+        mined_comments,
+        target_username=target_username,
+    )
+    comments_analysis["mined_comments"] = mined_comments
+    likes_vals = [p["likes"] for p in tagged_posts if p.get("likes")]
+    likes_metrics = analyze_likes_metrics(likes_vals)
+
+    collab_names = [c["username"] for c in ledger.get("frequent_collaborators", [])]
+    top_commenters = [c["username"] for c in comments_analysis.get("top_commenters", [])]
+    network_graph = build_d3_network_payload(
+        target_username=target_username,
+        tagged_posts=tagged_posts,
+        mined_comments=mined_comments,
+    )
+
+    engagement_payload = {
+        "tool": "safe_browser_collector",
+        "status": "success" if (tagged_posts or mined_comments) else "partial",
+        "username": target_username,
+        "engagement_type": "all",
+        "total_tagged_posts": len(tagged_posts),
+        "total_comments_mined": len(mined_comments),
+        "tagged_analysis": {
+            "total_tagged_posts": len(tagged_posts),
+            "frequent_collaborators": ledger.get("frequent_collaborators", []),
+            "detected_events": ledger.get("detected_events", []),
+            "locations": ledger.get("detected_locations", []),
+            "captions_sample": [p["caption"] for p in tagged_posts if p.get("caption")][:5],
+            "raw_tagged_posts": tagged_posts,
+        },
+        "comments_analysis": comments_analysis,
+        "likes_metrics": likes_metrics,
+        "tagged_posts": tagged_posts,
+        "mined_comments": mined_comments,
+        "ledger": ledger,
+        "network_graph": network_graph,
+        "summary": {
+            "username": target_username,
+            "detected_events": ledger.get("detected_events", []),
+            "top_collaborators": collab_names,
+            "top_commenters": top_commenters,
+            "network_graph": network_graph,
+            "markdown": ledger.get("markdown", ""),
+        },
+        "markdown": ledger.get("markdown", ""),
+    }
+
+    # Build Social Graph & Following Classification
+    graph_cls = classify_following_list(following_accounts)
+    social_graph_payload = {
+        "tool": "safe_browser_collector",
+        "status": "success" if following_accounts else "partial",
+        "username": target_username,
+        "action": "followings",
+        "count": len(following_accounts) or profile["following_count"],
+        "accounts": following_accounts,
+        "classification": graph_cls,
+    }
+
+    # Build AI Persona & Interest Profile
+    hl_titles = [h["title"] for h in highlights_payload["highlights"] if h.get("title")]
+    tagged_caps = [p["caption"] for p in tagged_posts if p.get("caption")]
+    cmt_texts = [c["text"] for c in mined_comments if c.get("text")]
+
+    interest_res = await build_interest_profile(
+        username=target_username,
+        bio=profile["biography"],
+        following_list=following_accounts,
+        tagged_events=ledger.get("detected_events", []),
+        tagged_captions=tagged_caps,
+        comments_sample=cmt_texts,
+        frequent_collaborators=collab_names,
+        highlights_titles=hl_titles,
+        highlights_interests=highlights_payload["inferred_interests"],
+        follower_count=profile["follower_count"],
+        following_count=profile["following_count"] or len(following_accounts),
+    )
+    interest_profile_payload = {
+        "tool": "infer_instagram_interests",
+        "status": "success",
+        "username": target_username,
+        "profile": interest_res,
+        "interests": interest_res.get("interests", []),
+        "top_interests": interest_res.get("interests", []),
+        "ai_summary": interest_res.get("ai_summary"),
+        "confidence": interest_res.get("confidence", "medium"),
+        "markdown": interest_res.get("markdown", ""),
+    }
+
+    # Build Chrono-Location Map Markers from geotagged candids & stories
+    map_markers: list[dict[str, Any]] = []
+    for tp in tagged_posts:
+        loc = tp.get("location") or {}
+        loc_name = loc.get("name", "")
+        lat = loc.get("lat")
+        lng = loc.get("lng")
+        if loc_name and not (lat and lng):
+            lat, lng = resolve_coordinates(loc_name, tp.get("caption", ""))
+        if lat and lng:
+            map_markers.append({
+                "location_name": loc_name or "Tagged Location",
+                "lat": float(lat),
+                "lng": float(lng),
+                "timestamp": tp.get("taken_at_utc", "Recent"),
+                "setting": (tp.get("vision") or {}).get("setting") or tp.get("caption", "")[:80],
+                "post_url": tp.get("post_url", ""),
+            })
+    for vl in highlights_payload.get("visited_locations", []):
+        loc_name = vl.get("location", "")
+        lat, lng = resolve_coordinates(loc_name)
+        if lat and lng:
+            map_markers.append({
+                "location_name": loc_name,
+                "lat": float(lat),
+                "lng": float(lng),
+                "timestamp": vl.get("timestamp", "Recent"),
+                "setting": f"Highlight: {vl.get('highlight', '')}",
+                "post_url": "",
+            })
+
+    chrono_timeline_payload = None
+    if map_markers:
+        chrono_timeline_payload = {
+            "username": target_username,
+            "posts": [],
+            "map_markers": map_markers,
+            "travel_routes": [],
+        }
+
+    # Discovered clues
+    clues: list[dict[str, Any]] = [
+        {"type": "username", "value": target_username, "rationale": "Browser-collected target handle"}
+    ]
+    for c_name in collab_names[:5]:
+        clues.append({"type": "username", "value": c_name, "rationale": "Tagged post collaborator"})
+    for tc in highlights_payload.get("tagged_companions", [])[:5]:
+        clues.append({"type": "username", "value": tc["username"], "rationale": "Story highlight companion"})
+
+    # Circuit breaker / stats metadata
+    cb_triggered = bool(collector_data.get("circuit_breaker_triggered", False))
+    cb_reason = str(collector_data.get("circuit_breaker_reason") or "")
+
+    # Activity telemetry log
+    activity_log = [
+        {
+            "label": f"Browser-Side Safe Collection: @{target_username}",
+            "step": "Source: Authentic Chrome/Browser Session (0% Server Risk)",
+            "tool": "safe_browser_collector",
+            "status": "warning" if cb_triggered else "complete",
+            "badge": "PAUSED SAFE" if cb_triggered else "VERIFIED",
+            "detail": (
+                f"Following: {len(following_accounts)} | Tagged: {len(tagged_posts)} | "
+                f"Comments: {len(mined_comments)} | Highlights: {highlights_payload['total_highlights']}"
+            ),
+        },
+        {
+            "label": "AI Persona & Interest Classification",
+            "step": "Synthesizing Following Graph + Highlights + Captions",
+            "tool": "infer_instagram_interests",
+            "status": "complete",
+            "badge": "SUCCESS",
+            "detail": f"Detected {len(interest_profile_payload['interests'])} interest clusters",
+        },
+    ]
+
+    # Compose comprehensive AI Briefing
+    sections = [
+        f"### 🛡️ Safe Browser Collection Briefing: `@{target_username}`\n\n"
+        f"**Profile:** {profile['full_name'] or target_username} "
+        f"(`{profile['follower_count']:,}` followers · `{profile['following_count']:,}` following)"
+    ]
+    if profile["biography"]:
+        sections.append(f"> **Bio:** {profile['biography']}")
+
+    if cb_triggered:
+        sections.append(
+            f"> ⚠️ **Circuit Breaker Activated ({cb_reason or 'Rate Limit'}):** "
+            "Meta ne limit signal diya, isliye collector turant safe stop ho gaya taaki aapka account protected rahe. Jitna data collect hua uska poora analysis neeche hai:"
+        )
+
+    if interest_profile_payload["interests"]:
+        bullets = "\n".join(f"* **{it}**" for it in interest_profile_payload["interests"][:8])
+        sections.append(f"#### 🧠 1. Inferred Interests & Following Analysis (`{len(following_accounts)}` accounts analyzed)\n{bullets}")
+
+    target_cmts = [c for c in mined_comments if c.get("is_target")]
+    sections.append(
+        f"#### 🏷️ 2. Tagged Posts & Comments\n"
+        f"- **Tagged Candids Collected:** **{len(tagged_posts)}** post(s)\n"
+        f"- **Target-Authored / Mention Comments:** **{len(target_cmts)}** authored / **{len(mined_comments)}** total mined"
+    )
+
+    if highlights_payload["total_highlights"] > 0:
+        hl_names = ", ".join(f"`{h['title']}`" for h in highlights_payload["highlights"][:8])
+        sections.append(
+            f"#### 🌟 3. Story Highlights & Story Frames\n"
+            f"- **Highlights:** {highlights_payload['total_highlights']} trays ({hl_names})\n"
+            f"- **Story Frames Extracted:** {highlights_payload['total_story_items']}"
+        )
+
+    final_message = "\n\n---\n\n".join(sections)
+
+    return {
+        "username": target_username,
+        "profile": profile,
+        "clues": clues,
+        "activity": activity_log,
+        "social_graph": social_graph_payload,
+        "interest_profile": interest_profile_payload,
+        "engagement": engagement_payload,
+        "highlights": highlights_payload if highlights_payload["total_highlights"] > 0 else None,
+        "chrono_timeline": chrono_timeline_payload,
+        "suggested_followups": [
+            f"Probe password recovery & masked email for @{target_username}",
+            f"Run cross-platform handle sweep for @{target_username}",
+            f"Run image forensics on profile avatar of @{target_username}",
+        ],
+        "message": final_message,
+    }

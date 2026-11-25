@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "OsintGpt Safe Instagram Collector",
+  "version": "1.0.0",
+  "description": "Ban-proof browser-native Instagram intelligence collector for OsintGpt (Following, Tagged Posts, Highlights, Comments).",
+  "permissions": [
+    "activeTab",
+    "scripting",
+    "storage"
+  ],
+  "host_permissions": [
+    "https://www.instagram.com/*",
+    "http://127.0.0.1:8000/*",
+    "http://localhost:8000/*",
+    "https://*.onrender.com/*"
+  ],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "OsintGpt Safe IG Collector"
+  },
+  "background": {
+    "service_worker": "background.js"
+  }
+}
