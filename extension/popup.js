@@ -9,14 +9,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   const pagesInput = document.getElementById("max-pages");
   const followerPagesInput = document.getElementById("max-follower-pages");
   const commentsInput = document.getElementById("max-comments");
+  const probesInput = document.getElementById("max-probes");
   const runBtn = document.getElementById("run-btn");
   const statusEl = document.getElementById("status");
 
-  const stored = await chrome.storage.local.get(["osintgptServerUrl", "maxPages", "maxFollowerPages", "maxComments"]);
+  const stored = await chrome.storage.local.get(["osintgptServerUrl", "maxPages", "maxFollowerPages", "maxComments", "maxProbes"]);
   if (stored.osintgptServerUrl) serverInput.value = stored.osintgptServerUrl;
   if (stored.maxPages) pagesInput.value = stored.maxPages;
   if (stored.maxFollowerPages !== undefined) followerPagesInput.value = stored.maxFollowerPages;
   if (stored.maxComments) commentsInput.value = stored.maxComments;
+  if (stored.maxProbes !== undefined) probesInput.value = stored.maxProbes;
 
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab || !tab.url || !tab.url.startsWith("https://www.instagram.com/")) {
@@ -38,13 +40,15 @@ document.addEventListener("DOMContentLoaded", async () => {
     const serverUrl = serverInput.value.trim().replace(/\/+$/, "");
     const maxFollowingPages = Math.max(1, Math.min(20, parseInt(pagesInput.value, 10) || 6));
     const maxFollowersPages = Math.max(0, Math.min(20, parseInt(followerPagesInput.value, 10) || 4));
-    const maxCommentPosts = Math.max(1, Math.min(20, parseInt(commentsInput.value, 10) || 8));
+    const maxCommentPosts = Math.max(1, Math.min(30, parseInt(commentsInput.value, 10) || 16));
+    const maxFriendCommentProbes = Math.max(0, Math.min(10, parseInt(probesInput.value, 10) || 4));
 
     await chrome.storage.local.set({
       osintgptServerUrl: serverUrl,
       maxPages: maxFollowingPages,
       maxFollowerPages: maxFollowersPages,
       maxComments: maxCommentPosts,
+      maxProbes: maxFriendCommentProbes,
     });
 
     runBtn.disabled = true;
@@ -60,6 +64,7 @@ document.addEventListener("DOMContentLoaded", async () => {
           maxFollowingPages,
           maxFollowersPages,
           maxCommentPosts,
+          maxFriendCommentProbes,
         },
       },
       (resp) => {

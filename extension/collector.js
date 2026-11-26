@@ -462,46 +462,58 @@
       }
     }
 
-    // 3. Tagged Posts (Mobile API + /tagged/ Web Fallback)
-    if (!result.circuit_breaker_triggered && pk) {
+    // 3. Tagged Posts (Live Tab Click + Mobile API)
+    if (!result.circuit_breaker_triggered) {
       await sleepJitter();
       setStatus("3/6 Collecting tagged candid photos...");
-      const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=18`);
-      if (tagJson?.items && tagJson.items.length > 0) {
-        result.tagged_posts = tagJson.items.slice(0, 18);
-        updateStats(result);
-      }
-    }
 
-    // Direct /tagged/ Web Tab Scrape if API was empty
-    if (!result.circuit_breaker_triggered && result.tagged_posts.length === 0) {
-      try {
-        const tagResp = await fetch(`https://www.instagram.com/${encodeURIComponent(username)}/tagged/`, {
-          method: "GET",
-          credentials: "include",
-          headers: igHeaders,
-        });
-        if (tagResp.ok) {
-          const tHtml = await tagResp.text();
-          const pMatches = Array.from(tHtml.matchAll(/\/p\/([A-Za-z0-9_-]{10,14})\//g));
-          const seenCodes = new Set();
-          for (const m of pMatches) {
-            const c = m[1];
-            if (!seenCodes.has(c) && !result.tagged_posts.some((tp) => tp.code === c)) {
-              seenCodes.add(c);
+      // Method A: Click Tagged tab on page if present to let Instagram render all tagged candids
+      const onTaggedTab = window.location.pathname.includes("/tagged");
+      const taggedLink = document.querySelector('a[href*="/tagged"], a[href$="/tagged/"]');
+
+      if (!onTaggedTab && taggedLink) {
+        try {
+          taggedLink.click();
+          await sleepJitter(1800, 2600);
+          const tLinks = Array.from(document.querySelectorAll('a[href^="/p/"], a[href^="/reel/"]'));
+          for (const a of tLinks) {
+            const parts = a.getAttribute("href").split("/").filter(Boolean);
+            const code = parts[1] || "";
+            if (!code) continue;
+            const img = a.querySelector("img");
+            if (!result.tagged_posts.some((tp) => tp.code === code)) {
               result.tagged_posts.push({
                 pk: "",
-                code: c,
-                post_url: `https://www.instagram.com/p/${c}/`,
+                code: code,
+                post_url: `https://www.instagram.com/p/${code}/`,
                 author: { username: "tagged_collaborator" },
-                caption: "Tagged candid post",
+                caption: img?.alt || "Tagged candid post",
+                image_url: img?.src || "",
                 comment_count: 1,
               });
             }
           }
-          if (result.tagged_posts.length > 0) updateStats(result);
+          updateStats(result);
+
+          // Click back to main posts tab
+          const postsTab =
+            document.querySelector(`a[href="/${username}/"]`) ||
+            document.querySelector('a[href$="/"]:not([href*="tagged"]):not([href*="reels"])');
+          if (postsTab) {
+            postsTab.click();
+            await sleepJitter(1000, 1500);
+          }
+        } catch (_) {}
+      }
+
+      // Method B: Mobile API query
+      if (pk && result.tagged_posts.length === 0) {
+        const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=24`);
+        if (tagJson?.items && tagJson.items.length > 0) {
+          result.tagged_posts = tagJson.items.slice(0, 24);
+          updateStats(result);
         }
-      } catch (_) {}
+      }
     }
 
     // 4. Story Highlights & Frames
@@ -565,7 +577,7 @@
       setStatus("5/6 Auditing recent posts & comment threads...");
       let ownPosts = [];
       if (pk) {
-        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=8`);
+        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=10`);
         ownPosts = feedJson?.items || [];
       }
 
@@ -621,7 +633,9 @@
 
         let cJson = null;
         if (pInfo.id) {
-          cJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${pInfo.id}/comments/?can_support_threading=true`);
+          cJson = await safeFetchJson(
+            `https://www.instagram.com/api/v1/media/${pInfo.id}/comments/?can_support_threading=true`
+          );
         }
 
         for (const c of (cJson?.comments || [])) {
@@ -630,6 +644,13 @@
           if (Array.isArray(c.child_comments)) {
             for (const cc of c.child_comments) {
               recordComment(cc, pInfo);
+            }
+          } else if ((c.child_comment_count || 0) > 0 && c.pk && pInfo.id) {
+            const replyJson = await safeFetchJson(
+              `https://www.instagram.com/api/v1/media/${pInfo.id}/comments/${c.pk}/child_comments/`
+            );
+            for (const rc of (replyJson?.child_comments || [])) {
+              recordComment(rc, pInfo);
             }
           }
         }
@@ -641,7 +662,10 @@
     if (!result.circuit_breaker_triggered && (result.following.length > 0 || result.followers.length > 0)) {
       const flwSet = new Set(result.followers.map((f) => (f.username || "").toLowerCase()));
       const mutuals = result.following.filter((f) => flwSet.has((f.username || "").toLowerCase()));
-      const probeFriends = (mutuals.length > 0 ? mutuals : result.following).slice(0, cfg.maxFriendCommentProbes || 3);
+      const probeFriends = (mutuals.length > 0 ? mutuals : result.following).slice(
+        0,
+        cfg.maxFriendCommentProbes || 4
+      );
 
       for (let fIdx = 0; fIdx < probeFriends.length; fIdx++) {
         if (result.circuit_breaker_triggered) break;
@@ -651,12 +675,16 @@
         setStatus(`6/6 Checking ${friend.username}'s posts for comments by @${username}...`);
 
         try {
-          const fFeed = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${encodeURIComponent(friend.username)}/username/?count=3`);
+          const fFeed = await safeFetchJson(
+            `https://www.instagram.com/api/v1/feed/user/${encodeURIComponent(friend.username)}/username/?count=4`
+          );
           const fItems = fFeed?.items || [];
           for (const fi of fItems) {
             if ((fi.comment_count || 0) > 0 && fi.pk) {
               await sleepJitter(1200, 1800);
-              const fCJson = await safeFetchJson(`https://www.instagram.com/api/v1/media/${fi.pk}/comments/?can_support_threading=true`);
+              const fCJson = await safeFetchJson(
+                `https://www.instagram.com/api/v1/media/${fi.pk}/comments/?can_support_threading=true`
+              );
               const pInfo = {
                 code: fi.code || "",
                 author: friend.username,
@@ -668,6 +696,13 @@
                 if (Array.isArray(fc.child_comments)) {
                   for (const fcc of fc.child_comments) {
                     recordComment(fcc, pInfo);
+                  }
+                } else if ((fc.child_comment_count || 0) > 0 && fc.pk) {
+                  const fReplies = await safeFetchJson(
+                    `https://www.instagram.com/api/v1/media/${fi.pk}/comments/${fc.pk}/child_comments/`
+                  );
+                  for (const frc of (fReplies?.child_comments || [])) {
+                    recordComment(frc, pInfo);
                   }
                 }
               }
