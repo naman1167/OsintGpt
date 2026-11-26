@@ -2212,6 +2212,10 @@ function appendSocialGraphCard(data) {
   const action = data.action || "followings";
   const label = action === "followings" ? "Following Network" : "Followers Network";
   const count = data.count || (data.accounts ? data.accounts.length : 0);
+  const totalCount = data.total_count || (action === "followings" ? data.total_following : data.total_followers);
+  const countLabel = (totalCount && totalCount > count)
+    ? `${Number(count).toLocaleString()} analyzed of ${Number(totalCount).toLocaleString()} accounts`
+    : `${Number(count).toLocaleString()} accounts`;
   const celebs = (data.celebrity_classification && data.celebrity_classification.celebrities) || [];
   const brands = (data.celebrity_classification && data.celebrity_classification.brands) || [];
 
@@ -2249,7 +2253,7 @@ function appendSocialGraphCard(data) {
         <span style="color:#00d9ff;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">INSTAGRAM SOCIAL GRAPH</span>
         <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.3);color:#00d9ff;border-radius:3px">${escapeHtml(label.toUpperCase())}</span>
       </div>
-      <span style="color:var(--text-muted);font-size:0.75rem">Target: <b>@${escapeHtml(uname)}</b> | ${Number(count).toLocaleString()} accounts</span>
+      <span style="color:var(--text-muted);font-size:0.75rem">Target: <b>@${escapeHtml(uname)}</b> | ${countLabel}</span>
     </div>
     ${celebsHtml}
     ${brandsHtml}

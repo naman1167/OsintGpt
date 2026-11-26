@@ -540,9 +540,12 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         "status": "success" if (following_accounts or follower_accounts) else "partial",
         "username": target_username,
         "action": "followings",
-        "count": len(following_accounts) or profile["following_count"],
+        "count": len(following_accounts),
+        "total_count": profile["following_count"],
+        "total_following": profile["following_count"],
+        "total_followers": profile["follower_count"],
         "accounts": following_accounts,
-        "followers_count": len(follower_accounts) or profile["follower_count"],
+        "followers_count": len(follower_accounts),
         "followers": follower_accounts,
         "mutuals": mutual_accounts,
         "classification": graph_cls,
@@ -657,9 +660,10 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     ]
 
     # Compose comprehensive AI Briefing
+    prof_title = profile['full_name'] or target_username
     sections = [
         f"### 🛡️ Safe Browser Collection Briefing: `@{target_username}`\n\n"
-        f"**Profile:** {profile['full_name'] or target_username} "
+        f"**Profile:** {prof_title} "
         f"(`{profile['follower_count']:,}` followers · `{profile['following_count']:,}` following)"
     ]
     if profile["biography"]:
@@ -673,7 +677,9 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
 
     if interest_profile_payload["interests"]:
         bullets = "\n".join(f"* **{it}**" for it in interest_profile_payload["interests"][:8])
-        sections.append(f"#### 🧠 1. Inferred Interests & Following Analysis (`{len(following_accounts)}` following · `{len(follower_accounts)}` followers analyzed)\n{bullets}")
+        sections.append(
+            f"#### 🧠 1. Inferred Interests & Network Sample (`{len(following_accounts)}` following · `{len(follower_accounts)}` followers analyzed from {profile['following_count']:,} total)\n{bullets}"
+        )
 
     if mutual_accounts:
         mutual_pills = ", ".join(f"`@{m['username']}`" for m in mutual_accounts[:12])

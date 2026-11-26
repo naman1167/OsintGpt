@@ -71,7 +71,7 @@
 
   hud.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px">
-      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.5 (Tagged &amp; Comment Hunter)</span></div>
+      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.6 (Tagged &amp; Comment Hunter)</span></div>
       <button id="og-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
     </div>
     <div id="og-hud-status" style="color:#38bdf8;font-weight:600;margin-bottom:6px">Initializing browser-native collector...</div>
@@ -166,7 +166,7 @@
       }
     } catch (_) {}
 
-    // 2. React Fiber Traversal on Main/Header (STRICTLY match target username so we never grab viewer/logged-in user!)
+    // 2. React Fiber Traversal on Main/Header (NEVER break early on prof.id alone so we extract true follower & following counts!)
     try {
       const candidates = [
         document.querySelector("main"),
@@ -175,8 +175,8 @@
       ].filter(Boolean);
 
       for (const root of candidates) {
-        if (prof.id) break;
-        const els = [root, ...root.querySelectorAll("header, section, h2")];
+        if (prof.id && prof.follower_count > 0 && prof.following_count > 0) break;
+        const els = [root, ...root.querySelectorAll("header, section, h2, ul")];
         for (const el of els) {
           const fiberKey = Object.keys(el).find(
             (k) => k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")
@@ -191,12 +191,12 @@
             for (const u of targetObjs) {
               const uName = (u.username || "").toLowerCase();
               if ((u.id || u.pk) && normTarget && uName === normTarget) {
-                prof.id = String(u.id || u.pk);
-                if (u.full_name) prof.full_name = u.full_name;
-                if (u.biography) prof.biography = u.biography;
-                if (u.external_url) prof.external_url = u.external_url;
+                if (!prof.id) prof.id = String(u.id || u.pk);
+                if (u.full_name && !prof.full_name) prof.full_name = u.full_name;
+                if (u.biography && !prof.biography) prof.biography = u.biography;
+                if (u.external_url && !prof.external_url) prof.external_url = u.external_url;
                 if (u.profile_pic_url_hd || u.profile_pic_url) {
-                  prof.profile_pic_url_hd = u.profile_pic_url_hd || u.profile_pic_url;
+                  prof.profile_pic_url_hd = prof.profile_pic_url_hd || u.profile_pic_url_hd || u.profile_pic_url;
                 }
                 if (typeof u.is_private === "boolean") prof.is_private = Boolean(u.is_private);
                 if (typeof u.is_verified === "boolean") prof.is_verified = Boolean(u.is_verified);
@@ -205,11 +205,11 @@
                 break;
               }
             }
-            if (prof.id) break;
+            if (prof.follower_count > 0 && prof.following_count > 0 && prof.id) break;
             node = node.return;
             depth++;
           }
-          if (prof.id) break;
+          if (prof.follower_count > 0 && prof.following_count > 0 && prof.id) break;
         }
       }
     } catch (_) {}
@@ -230,13 +230,17 @@
       }
     }
 
-    // 4. Live Rendered Header DOM Elements (never use stale SPA <meta> tags!)
+    // 4. Live Rendered Header DOM Elements (bulletproof extraction)
     try {
       const parseCountText = (txt) => {
-        const clean = (txt || "").replace(/,/g, "").trim().toLowerCase();
+        if (!txt) return 0;
+        const clean = String(txt).replace(/,/g, "").trim().toLowerCase();
+        // Ignore mutual follower snippets (e.g. "+ 52 more", "52 others")
+        if (clean.includes("more") || clean.includes("other")) return 0;
         const m = clean.match(/^([\d.]+)\s*([km])?\b/);
         if (!m) return 0;
         const n = parseFloat(m[1]);
+        if (isNaN(n)) return 0;
         if (m[2] === "k") return Math.round(n * 1000);
         if (m[2] === "m") return Math.round(n * 1000000);
         return Math.round(n);
@@ -247,15 +251,53 @@
         const img = header.querySelector("img");
         if (img?.src && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = img.src;
 
-        // Match exact /followers/ and /following/ links (avoid "mutualOnly" "+ 52 more" links!)
-        const flwrEl = header.querySelector('a[href$="/followers/"] span[title], a[href$="/followers/"] span, a[href$="/followers/"]');
-        const flwgEl = header.querySelector('a[href$="/following/"] span[title], a[href$="/following/"] span, a[href$="/following/"]');
-        if (flwrEl && !prof.follower_count) {
-          prof.follower_count = parseCountText(flwrEl.getAttribute("title") || flwrEl.textContent);
+        // Method 4A: Check ul > li elements in header (contains posts, followers, following)
+        const listItems = Array.from(header.querySelectorAll("ul > li"));
+        for (const li of listItems) {
+          const txt = (li.innerText || "").trim();
+          if (/\bfollowers?\b/i.test(txt) && !prof.follower_count) {
+            const titleSpan = li.querySelector("span[title]");
+            if (titleSpan) {
+              const val = parseCountText(titleSpan.getAttribute("title"));
+              if (val > 0) prof.follower_count = val;
+            }
+            if (!prof.follower_count) {
+              const m = txt.match(/([\d,.]+\s*[km]?)\s+followers?\b/i);
+              if (m) prof.follower_count = parseCountText(m[1]);
+            }
+          } else if (/\bfollowing\b/i.test(txt) && !prof.following_count) {
+            const titleSpan = li.querySelector("span[title]");
+            if (titleSpan) {
+              const val = parseCountText(titleSpan.getAttribute("title"));
+              if (val > 0) prof.following_count = val;
+            }
+            if (!prof.following_count) {
+              const m = txt.match(/([\d,.]+\s*[km]?)\s+following\b/i);
+              if (m) prof.following_count = parseCountText(m[1]);
+            }
+          }
         }
-        if (flwgEl && !prof.following_count) {
-          prof.following_count = parseCountText(flwgEl.getAttribute("title") || flwgEl.textContent);
+
+        // Method 4B: Specific anchor tags, explicitly excluding mutual links
+        if (!prof.follower_count || !prof.following_count) {
+          const links = Array.from(header.querySelectorAll("a[href*='/followers'], a[href*='/following']"));
+          for (const a of links) {
+            const href = a.getAttribute("href") || "";
+            if (href.toLowerCase().includes("mutual")) continue;
+            const inner = (a.innerText || "").trim();
+            if (href.includes("/followers") && !prof.follower_count) {
+              const t = a.querySelector("span[title]")?.getAttribute("title") || inner;
+              const val = parseCountText(t);
+              if (val > 0) prof.follower_count = val;
+            } else if (href.includes("/following") && !prof.following_count) {
+              const t = a.querySelector("span[title]")?.getAttribute("title") || inner;
+              const val = parseCountText(t);
+              if (val > 0) prof.following_count = val;
+            }
+          }
         }
+
+        // Method 4C: Whole header regex fallback
         if (!prof.follower_count || !prof.following_count) {
           const headerTxt = header.innerText || "";
           const m1 = headerTxt.match(/([\d,.]+\s*[km]?)\s+followers?\b/i);
@@ -425,8 +467,12 @@
         full_name: userObj.full_name || domProf.full_name || "",
         biography: userObj.biography || domProf.biography || "",
         external_url: userObj.external_url || domProf.external_url || "",
-        follower_count: userObj.edge_followed_by?.count ?? domProf.follower_count ?? 0,
-        following_count: userObj.edge_follow?.count ?? domProf.following_count ?? 0,
+        follower_count: (userObj.edge_followed_by?.count != null && userObj.edge_followed_by.count > 0)
+          ? userObj.edge_followed_by.count
+          : (domProf.follower_count || 0),
+        following_count: (userObj.edge_follow?.count != null && userObj.edge_follow.count > 0)
+          ? userObj.edge_follow.count
+          : (domProf.following_count || 0),
         is_private: Boolean(userObj.is_private),
         is_verified: Boolean(userObj.is_verified),
         profile_pic_url_hd: userObj.profile_pic_url_hd || userObj.profile_pic_url || domProf.profile_pic_url_hd || "",
