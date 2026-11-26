@@ -99,10 +99,11 @@
       const targetCmts = result.comments.filter((c) => c.is_target).length;
       el.innerHTML = `
         Target: <b>@${result.username}</b><br>
+        Posts: <b>${result.posts.length}</b> ·
         Following: <b>${result.following.length}</b> ·
         Followers: <b>${result.followers.length}</b> ·
-        Tagged: <b>${result.tagged_posts.length}</b> ·
-        Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames)<br>
+        Tagged: <b>${result.tagged_posts.length}</b><br>
+        Highlights: <b>${result.highlights.length}</b> (${result.highlight_items.length} frames) ·
         Comments: <b>${result.comments.length}</b> ${targetCmts > 0 ? `(<b style="color:#10b981">${targetCmts} by target!</b>)` : `(0 by target)`}
       `;
     }
@@ -115,6 +116,7 @@
     profile: {},
     following: [],
     followers: [],
+    posts: [],
     tagged_posts: [],
     highlights: [],
     highlight_items: [],
@@ -524,32 +526,89 @@
       }
     }
 
-    // 3. Tagged Posts (Live Tab Click + Mobile API)
+    // 2b. Target's Published Posts & Content Activity
+    if (!result.circuit_breaker_triggered) {
+      setStatus("2.5/6 Harvesting target published posts...");
+      const domPosts = extractPostsFromDOM();
+      for (const dp of domPosts) {
+        if (!result.posts.some((p) => p.code === dp.code)) {
+          result.posts.push({
+            pk: dp.id || shortcodeToMediaId(dp.code),
+            code: dp.code,
+            post_url: `https://www.instagram.com/p/${dp.code}/`,
+            caption: dp.accessibility_caption || "",
+            image_url: dp.display_url || "",
+            comment_count: 1,
+            is_video: false,
+          });
+        }
+      }
+
+      if (pk) {
+        const feedJson = await safeFetchJson(`https://www.instagram.com/api/v1/feed/user/${pk}/?count=18`);
+        const feedItems = feedJson?.items || [];
+        for (const fi of feedItems) {
+          const code = fi.code || "";
+          if (!code) continue;
+          const existing = result.posts.find((p) => p.code === code);
+          const cText = fi.caption?.text || "";
+          const locName = fi.location?.name || "";
+          const lCount = fi.like_count || 0;
+          const cCount = fi.comment_count || 0;
+          const dtStr = fi.taken_at ? new Date(fi.taken_at * 1000).toISOString() : "";
+          const img = fi.image_versions2?.candidates?.[0]?.url || "";
+          const tags = (fi.usertags?.in || []).map((t) => t.user?.username).filter(Boolean);
+          if (existing) {
+            if (cText) existing.caption = cText;
+            if (locName) existing.location = locName;
+            if (lCount) existing.like_count = lCount;
+            if (cCount) existing.comment_count = cCount;
+            if (dtStr) existing.taken_at = dtStr;
+            if (tags.length) existing.tagged_users = tags;
+            if (img && !existing.image_url) existing.image_url = img;
+          } else {
+            result.posts.push({
+              pk: String(fi.pk || fi.id || shortcodeToMediaId(code)),
+              code: code,
+              post_url: `https://www.instagram.com/p/${code}/`,
+              caption: cText,
+              location: locName,
+              like_count: lCount,
+              comment_count: cCount,
+              taken_at: dtStr,
+              image_url: img,
+              tagged_users: tags,
+              is_video: Boolean(fi.media_type === 2),
+            });
+          }
+        }
+      }
+      updateStats(result);
+    }
+
+    // 3. Tagged Candid Posts
     if (!result.circuit_breaker_triggered) {
       await sleepJitter();
       setStatus("3/6 Collecting tagged candid photos...");
+      const ownCodes = new Set(result.posts.map((p) => p.code));
 
-      // Method A: Click Tagged tab on page if present to let Instagram render all tagged candids
-      const onTaggedTab = window.location.pathname.includes("/tagged");
-      const taggedLink = document.querySelector('a[href*="/tagged"], a[href$="/tagged/"]');
+      // Method A: Click Tagged tab on page
+      const taggedLink =
+        document.querySelector(`a[href*="/${username}/tagged"]`) ||
+        document.querySelector('a[href*="/tagged"], a[href$="/tagged/"]');
 
-      if (!onTaggedTab && taggedLink) {
+      if (taggedLink) {
         try {
           taggedLink.click();
-          // Wait up to 3.5s for React to render tagged grid links
-          let tLinks = [];
-          for (let w = 0; w < 10; w++) {
-            await sleepJitter(350, 450);
-            tLinks = Array.from(document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"]'));
-            if (tLinks.length > 0) break;
-          }
-          for (const a of tLinks) {
-            const href = a.getAttribute("href") || "";
-            const m = href.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/);
-            const code = m ? m[1] : "";
-            if (!code) continue;
-            const img = a.querySelector("img");
-            if (!result.tagged_posts.some((tp) => tp.code === code)) {
+          for (let w = 0; w < 12; w++) {
+            await sleepJitter(300, 450);
+            const tLinks = Array.from(document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"]'));
+            for (const a of tLinks) {
+              const href = a.getAttribute("href") || "";
+              const m = href.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/);
+              const code = m ? m[1] : "";
+              if (!code || ownCodes.has(code) || result.tagged_posts.some((tp) => tp.code === code)) continue;
+              const img = a.querySelector("img");
               result.tagged_posts.push({
                 pk: shortcodeToMediaId(code),
                 code: code,
@@ -560,23 +619,26 @@
                 comment_count: 1,
               });
             }
+            if (result.tagged_posts.length > 0) break;
           }
           updateStats(result);
-
-          // Click back to main posts tab
+        } catch (_) {}
+        finally {
           const postsTab =
             document.querySelector(`a[href="/${username}/"]`) ||
             document.querySelector('a[href$="/"]:not([href*="tagged"]):not([href*="reels"])');
           if (postsTab) {
             postsTab.click();
-            await sleepJitter(1000, 1500);
+            await sleepJitter(800, 1200);
           }
-        } catch (_) {}
+        }
       }
 
-      // Method B: Mobile API query
+      // Method B: Mobile / Web usertags feed
       if (pk && result.tagged_posts.length === 0) {
-        const tagJson = await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=24`);
+        const tagJson =
+          (await safeFetchJson(`https://www.instagram.com/api/v1/usertags/${pk}/feed/?count=24`)) ||
+          (await safeFetchJson(`https://i.instagram.com/api/v1/usertags/${pk}/feed/?count=24`));
         if (tagJson?.items && tagJson.items.length > 0) {
           result.tagged_posts = tagJson.items.slice(0, 24);
           updateStats(result);
@@ -672,6 +734,19 @@
             caption: dp.accessibility_caption || "",
             image: dp.display_url || "",
             comment_count: 1,
+          });
+        }
+      }
+
+      for (const p of result.posts) {
+        if (!postsToCheck.some((pt) => pt.code === p.code)) {
+          postsToCheck.push({
+            id: String(p.pk || shortcodeToMediaId(p.code) || ""),
+            code: p.code,
+            author: username,
+            caption: p.caption || "",
+            image: p.image_url || "",
+            comment_count: p.comment_count || 1,
           });
         }
       }

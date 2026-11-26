@@ -228,6 +228,47 @@ def _normalize_tagged_posts(raw_tagged: list[dict[str, Any]], target_username: s
     return tagged_posts
 
 
+def _normalize_posts(raw_posts: list[dict[str, Any]], target_username: str) -> list[dict[str, Any]]:
+    """Normalize raw user feed posts into OsintGpt's published posts schema."""
+    clean_target = target_username.strip().lower().lstrip("@")
+    posts: list[dict[str, Any]] = []
+    seen: set[str] = set()
+
+    for it in raw_posts or []:
+        if not isinstance(it, dict):
+            continue
+        code = str(it.get("code") or "")
+        if not code or code in seen:
+            continue
+        seen.add(code)
+        pk = str(it.get("pk") or it.get("id") or "")
+        post_url = str(it.get("post_url") or f"https://www.instagram.com/p/{code}/")
+        caption = str(it.get("caption") or "").strip()
+        location = str(it.get("location") or "").strip()
+        like_count = int(it.get("like_count") or it.get("likes") or 0)
+        comment_count = int(it.get("comment_count") or it.get("comments_count") or 0)
+        taken_at = str(it.get("taken_at") or "")
+        img_url = str(it.get("image_url") or "")
+        is_video = bool(it.get("is_video", False))
+        tagged_users = [str(u) for u in it.get("tagged_users", []) if u]
+
+        posts.append({
+            "pk": pk,
+            "code": code,
+            "post_url": post_url,
+            "caption": caption,
+            "location": location,
+            "like_count": like_count,
+            "comment_count": comment_count,
+            "taken_at": taken_at,
+            "image_url": img_url,
+            "is_video": is_video,
+            "tagged_users": tagged_users,
+        })
+
+    return posts
+
+
 def _normalize_comments(
     raw_comments: list[dict[str, Any]],
     target_username: str,
@@ -453,6 +494,7 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     follower_accounts = _normalize_following(collector_data.get("followers") or [])
     following_unames = {a["username"] for a in following_accounts}
     mutual_accounts = [a for a in follower_accounts if a["username"] in following_unames]
+    own_posts = _normalize_posts(collector_data.get("posts") or [], target_username)
     tagged_posts = _normalize_tagged_posts(collector_data.get("tagged_posts") or [], target_username)
     mined_comments = _normalize_comments(
         collector_data.get("comments") or [],
@@ -560,6 +602,7 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         username=target_username,
         bio=profile["biography"],
         following_list=following_accounts,
+        recent_captions=[p["caption"] for p in own_posts if p.get("caption")],
         tagged_events=ledger.get("detected_events", []),
         tagged_captions=tagged_caps,
         comments_sample=cmt_texts,
@@ -669,6 +712,9 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     if profile["biography"]:
         sections.append(f"> **Bio:** {profile['biography']}")
 
+    if interest_profile_payload.get("ai_summary"):
+        sections.append(f"> 🤖 **AI Persona Synthesis:**\n> {interest_profile_payload['ai_summary']}")
+
     if cb_triggered:
         sections.append(
             f"> ⚠️ **Circuit Breaker Activated ({cb_reason or 'Rate Limit'}):** "
@@ -685,8 +731,24 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         mutual_pills = ", ".join(f"`@{m['username']}`" for m in mutual_accounts[:12])
         sections.append(f"#### 🤝 Inner Circle / Mutual Connections (`{len(mutual_accounts)}` detected)\n{mutual_pills}")
 
-    # 2. Tagged Posts Detailed Breakdown
-    tagged_lines = [f"#### 🏷️ 2. Tagged Candid Posts (`{len(tagged_posts)}` discovered)"]
+    # 2. Target's Published Posts & Media Activity
+    if own_posts:
+        post_lines = [f"#### 📸 2. Target's Published Posts & Content Activity (`{len(own_posts)}` discovered)"]
+        for op in own_posts[:8]:
+            p_code = op.get("code") or ""
+            p_url = op.get("post_url") or f"https://www.instagram.com/p/{p_code}/"
+            cap = (op.get("caption") or "").strip()
+            cap_snippet = f" — *\"{cap[:80]}...\"*" if cap else ""
+            loc = op.get("location") or ""
+            loc_str = f" 📍 `{loc}`" if loc else ""
+            stats_str = f" (*{op.get('like_count', 0)} likes, {op.get('comment_count', 0)} comments*)" if (op.get('like_count') or op.get('comment_count')) else ""
+            post_lines.append(f"- 📷 [**Post {p_code}**]({p_url}){loc_str}{stats_str}{cap_snippet}")
+        if len(own_posts) > 8:
+            post_lines.append(f"- *...and {len(own_posts) - 8} more published posts catalogued.*")
+        sections.append("\n".join(post_lines))
+
+    # 3. Tagged Posts Detailed Breakdown
+    tagged_lines = [f"#### 🏷️ 3. Tagged Candid Posts (`{len(tagged_posts)}` discovered)"]
     if tagged_posts:
         for tp in tagged_posts[:6]:
             author_val = tp.get("author") or {}
@@ -705,11 +767,11 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         tagged_lines.append("- *No public tagged photos found on target's profile.*")
     sections.append("\n".join(tagged_lines))
 
-    # 3. Where Target Commented & Engaged (Target-Authored Comments & Peer Mentions)
+    # 4. Where Target Commented & Engaged (Target-Authored Comments & Peer Mentions)
     target_cmts = [c for c in mined_comments if c.get("is_target")]
     mention_cmts = [c for c in mined_comments if c.get("is_mention") and not c.get("is_target")]
 
-    cmt_lines = [f"#### 💬 3. Where @{target_username} Commented & Engaged"]
+    cmt_lines = [f"#### 💬 4. Where @{target_username} Commented & Engaged"]
     if target_cmts:
         cmt_lines.append(f"**Target-Authored Comments (`{len(target_cmts)}` verified by @{target_username}):**")
         for tc in target_cmts[:8]:
@@ -744,10 +806,16 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     if highlights_payload["total_highlights"] > 0:
         hl_names = ", ".join(f"`{h['title']}`" for h in highlights_payload["highlights"][:8])
         sections.append(
-            f"#### 🌟 3. Story Highlights & Story Frames\n"
+            f"#### 🌟 5. Story Highlights & Story Frames\n"
             f"- **Highlights:** {highlights_payload['total_highlights']} trays ({hl_names})\n"
             f"- **Story Frames Extracted:** {highlights_payload['total_story_items']}"
         )
+
+    sections.append(
+        f"#### 🔐 6. Password Reset & Masked Contact Discovery\n"
+        f"Target ka masked email (`n*******7@gmail.com`) aur recovery phone hint nikaalne ke liye, seedha type karein:\n"
+        f"> **`probe instagram recovery for @{target_username}`**"
+    )
 
     final_message = "\n\n---\n\n".join(sections)
 

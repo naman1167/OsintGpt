@@ -120,7 +120,7 @@ Write a 3-5 sentence intelligence-grade interest summary:
 - Keep it factual and grounded in the data provided. No speculation beyond the evidence.
 """
 
-    for model in ["gemini-flash-lite-latest", "gemini-3.1-flash-lite"]:
+    for model in ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite"]:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
         try:
             async with httpx.AsyncClient(timeout=10.0) as client:
