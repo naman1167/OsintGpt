@@ -38,8 +38,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 
   runBtn.onclick = async () => {
     const serverUrl = serverInput.value.trim().replace(/\/+$/, "");
-    const maxFollowingPages = Math.max(1, Math.min(20, parseInt(pagesInput.value, 10) || 6));
-    const maxFollowersPages = Math.max(0, Math.min(20, parseInt(followerPagesInput.value, 10) || 4));
+    const maxFollowingPages = Math.max(1, Math.min(50, parseInt(pagesInput.value, 10) || 6));
+    const maxFollowersPages = Math.max(0, Math.min(50, parseInt(followerPagesInput.value, 10) || 4));
     const maxCommentPosts = Math.max(1, Math.min(30, parseInt(commentsInput.value, 10) || 16));
     const maxFriendCommentProbes = Math.max(0, Math.min(10, parseInt(probesInput.value, 10) || 4));
 
