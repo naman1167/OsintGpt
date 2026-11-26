@@ -71,7 +71,7 @@
 
   hud.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:8px;border-bottom:1px solid rgba(255,255,255,0.1);padding-bottom:6px">
-      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.4 (Tagged &amp; Comment Hunter)</span></div>
+      <div style="font-weight:800;color:#10b981;letter-spacing:0.3px">🛡️ OSINTGPT SAFE COLLECTOR <span style="font-size:10px;opacity:0.75">v2.5 (Tagged &amp; Comment Hunter)</span></div>
       <button id="og-hud-close" style="background:none;border:none;color:#94a3b8;cursor:pointer;font-size:14px">✕</button>
     </div>
     <div id="og-hud-status" style="color:#38bdf8;font-weight:600;margin-bottom:6px">Initializing browser-native collector...</div>
@@ -234,7 +234,7 @@
     try {
       const parseCountText = (txt) => {
         const clean = (txt || "").replace(/,/g, "").trim().toLowerCase();
-        const m = clean.match(/([\d.]+)\s*([km])?/);
+        const m = clean.match(/^([\d.]+)\s*([km])?\b/);
         if (!m) return 0;
         const n = parseFloat(m[1]);
         if (m[2] === "k") return Math.round(n * 1000);
@@ -247,9 +247,9 @@
         const img = header.querySelector("img");
         if (img?.src && !prof.profile_pic_url_hd) prof.profile_pic_url_hd = img.src;
 
-        // Parse live follower/following counts from header links or list items
-        const flwrEl = header.querySelector('a[href*="/followers"] span[title], a[href*="/followers"] span, a[href*="/followers"]');
-        const flwgEl = header.querySelector('a[href*="/following"] span[title], a[href*="/following"] span, a[href*="/following"]');
+        // Match exact /followers/ and /following/ links (avoid "mutualOnly" "+ 52 more" links!)
+        const flwrEl = header.querySelector('a[href$="/followers/"] span[title], a[href$="/followers/"] span, a[href$="/followers/"]');
+        const flwgEl = header.querySelector('a[href$="/following/"] span[title], a[href$="/following/"] span, a[href$="/following/"]');
         if (flwrEl && !prof.follower_count) {
           prof.follower_count = parseCountText(flwrEl.getAttribute("title") || flwrEl.textContent);
         }
@@ -258,8 +258,8 @@
         }
         if (!prof.follower_count || !prof.following_count) {
           const headerTxt = header.innerText || "";
-          const m1 = headerTxt.match(/([\d,.]+\s*[km]?)\s+followers?/i);
-          const m2 = headerTxt.match(/([\d,.]+\s*[km]?)\s+following/i);
+          const m1 = headerTxt.match(/([\d,.]+\s*[km]?)\s+followers?\b/i);
+          const m2 = headerTxt.match(/([\d,.]+\s*[km]?)\s+following\b/i);
           if (m1 && !prof.follower_count) prof.follower_count = parseCountText(m1[1]);
           if (m2 && !prof.following_count) prof.following_count = parseCountText(m2[1]);
         }
@@ -274,16 +274,31 @@
     return prof;
   }
 
+  function shortcodeToMediaId(shortcode) {
+    if (!shortcode) return "";
+    const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    let id = 0n;
+    for (const ch of shortcode) {
+      const idx = alphabet.indexOf(ch);
+      if (idx < 0) return "";
+      id = id * 64n + BigInt(idx);
+    }
+    return id.toString();
+  }
+
   function extractPostsFromDOM() {
-    const postEls = Array.from(document.querySelectorAll('a[href^="/p/"], a[href^="/reel/"]'));
+    const postEls = Array.from(document.querySelectorAll('a[href*="/p/"], a[href*="/reel/"]'));
     const posts = [];
+    const seen = new Set();
     for (const a of postEls) {
       const href = a.getAttribute("href") || "";
-      const parts = href.split("/").filter(Boolean);
-      const code = parts[1] || "";
-      if (!code) continue;
+      const m = href.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/);
+      const code = m ? m[1] : "";
+      if (!code || seen.has(code)) continue;
+      seen.add(code);
       const img = a.querySelector("img");
       posts.push({
+        id: shortcodeToMediaId(code),
         code: code,
         display_url: img?.src || "",
         accessibility_caption: img?.alt || "",
@@ -440,6 +455,7 @@
         const users = fJson?.users || [];
         for (const u of users) {
           destArr.push({
+            pk: String(u.pk || u.id || ""),
             username: u.username || "",
             full_name: u.full_name || "",
             is_verified: Boolean(u.is_verified),
@@ -474,16 +490,22 @@
       if (!onTaggedTab && taggedLink) {
         try {
           taggedLink.click();
-          await sleepJitter(1800, 2600);
-          const tLinks = Array.from(document.querySelectorAll('a[href^="/p/"], a[href^="/reel/"]'));
+          // Wait up to 3.5s for React to render tagged grid links
+          let tLinks = [];
+          for (let w = 0; w < 10; w++) {
+            await sleepJitter(350, 450);
+            tLinks = Array.from(document.querySelectorAll('main a[href*="/p/"], main a[href*="/reel/"]'));
+            if (tLinks.length > 0) break;
+          }
           for (const a of tLinks) {
-            const parts = a.getAttribute("href").split("/").filter(Boolean);
-            const code = parts[1] || "";
+            const href = a.getAttribute("href") || "";
+            const m = href.match(/\/(?:p|reel)\/([A-Za-z0-9_-]+)/);
+            const code = m ? m[1] : "";
             if (!code) continue;
             const img = a.querySelector("img");
             if (!result.tagged_posts.some((tp) => tp.code === code)) {
               result.tagged_posts.push({
-                pk: "",
+                pk: shortcodeToMediaId(code),
                 code: code,
                 post_url: `https://www.instagram.com/p/${code}/`,
                 author: { username: "tagged_collaborator" },
@@ -598,7 +620,7 @@
       for (const dp of domPosts) {
         if (!postsToCheck.some((p) => p.code === dp.code)) {
           postsToCheck.push({
-            id: "",
+            id: dp.id || shortcodeToMediaId(dp.code),
             code: dp.code,
             author: username,
             caption: dp.accessibility_caption || "",
@@ -614,7 +636,7 @@
         if (!postsToCheck.some((p) => p.code === tpCode)) {
           const tpAuthor = tp.user?.username || tp.author?.username || "friend";
           postsToCheck.push({
-            id: String(tp.pk || tp.id || ""),
+            id: String(tp.pk || tp.id || shortcodeToMediaId(tpCode) || ""),
             code: tpCode,
             author: tpAuthor,
             caption: tp.caption?.text || tp.caption || "",
@@ -675,8 +697,9 @@
         setStatus(`6/6 Checking ${friend.username}'s posts for comments by @${username}...`);
 
         try {
+          if (!friend.pk) continue;
           const fFeed = await safeFetchJson(
-            `https://www.instagram.com/api/v1/feed/user/${encodeURIComponent(friend.username)}/username/?count=4`
+            `https://www.instagram.com/api/v1/feed/user/${encodeURIComponent(friend.pk)}/?count=4`
           );
           const fItems = fFeed?.items || [];
           for (const fi of fItems) {
