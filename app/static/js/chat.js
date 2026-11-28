@@ -3112,6 +3112,20 @@ function openInstagramSessionModal() {
           <button type="button" id="ig-tab-btn-cookie" onclick="switchIgModalTab('cookie')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);cursor:pointer">🔑 Legacy Session Cookie</button>
         </div>
         <div class="session-modal-body" id="ig-tab-safe">
+          <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);border-radius:8px;padding:0.75rem;margin-bottom:0.85rem">
+            <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.45rem">
+              <span style="font-size:0.8rem;font-weight:800;color:#38bdf8">⚡ Auto Stealth Browser Scan (Playwright)</span>
+              <span id="ig-modal-health-badge" style="font-size:0.7rem;font-weight:700;color:#10b981">🛡️ Checking health...</span>
+            </div>
+            <p style="font-size:0.73rem;color:var(--text-secondary);margin:0 0 0.55rem;line-height:1.4">
+              Uses headless Chrome + saved burner <code>sessionid</code> + automatic cooldown timer for 100% hands-free deep extraction (Posts, Tagged, Comments, Following, Chrono-Rhythm).
+            </p>
+            <div style="display:flex;gap:0.45rem">
+              <input type="text" id="ig-auto-target-input" placeholder="Target username e.g. swaraj_wattamwar1" style="flex:1;padding:0.45rem 0.65rem;font-size:0.8rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none">
+              <button type="button" id="ig-auto-scan-btn" onclick="runAutoStealthIgScan()" style="padding:0.45rem 0.9rem;font-size:0.78rem;font-weight:700;border:none;border-radius:6px;background:#38bdf8;color:#0b1220;cursor:pointer;white-space:nowrap">🚀 Launch Scan</button>
+            </div>
+            <div id="ig-auto-scan-status" style="font-size:0.75rem;margin-top:0.45rem;display:none"></div>
+          </div>
           <p style="font-size:0.78rem;color:var(--text-secondary);margin-bottom:0.65rem;line-height:1.45">
             Aapke logged-in Chrome browser ke andar se hi gently <b>Following, Tagged Posts, Highlights &amp; Comments</b> collect karta hai (Real Chrome TLS + Home IP + Auto Circuit Breaker = <b>Near-Zero Ban Risk</b>).
           </p>
@@ -4480,3 +4494,160 @@ function appendFacialBiometricCard(data) {
   });
 }
 
+
+// ── Live Instagram Account Health & Anti-Ban Cooldown Timer ───────────────────
+let _igHealthState = null;
+let _igCooldownRemaining = 0;
+let _igCooldownTimerId = null;
+
+function _formatMmSs(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = String(Math.floor(s / 60)).padStart(2, "0");
+  const r = String(s % 60).padStart(2, "0");
+  return `${m}:${r}`;
+}
+
+function renderIgHealthPill(data) {
+  if (!data) return;
+  _igHealthState = data;
+  _igCooldownRemaining = Number(data.cooldown_remaining_seconds || 0);
+
+  const pill = document.getElementById("ig-health-pill");
+  const dot = document.getElementById("ig-health-dot");
+  const lbl = document.getElementById("ig-health-label");
+  const modalBadge = document.getElementById("ig-modal-health-badge");
+  const scanBtn = document.getElementById("ig-auto-scan-btn");
+
+  const remStr = _igCooldownRemaining > 0 ? _formatMmSs(_igCooldownRemaining) : "";
+  const quota = `${data.scans_remaining ?? 6}/${data.scans_limit ?? 6}`;
+
+  let text = `IG SAFE (${quota})`;
+  let icon = "🛡️";
+  let color = "#10b981";
+  let bg = "rgba(16,185,129,0.12)";
+  let border = "rgba(16,185,129,0.35)";
+
+  if (data.status === "CIRCUIT_OPEN") {
+    icon = "🛑";
+    text = `LOCKED ${remStr}`;
+    color = "#ef4444";
+    bg = "rgba(239,68,68,0.14)";
+    border = "rgba(239,68,68,0.45)";
+  } else if (data.status === "COOLDOWN" && _igCooldownRemaining > 0) {
+    icon = "⏳";
+    text = `COOLDOWN ${remStr}`;
+    color = "#f59e0b";
+    bg = "rgba(245,158,11,0.14)";
+    border = "rgba(245,158,11,0.45)";
+  } else if (data.active_scan_target) {
+    icon = "⚡";
+    text = `SCANNING @${data.active_scan_target}`;
+    color = "#38bdf8";
+    bg = "rgba(56,189,248,0.14)";
+    border = "rgba(56,189,248,0.45)";
+  }
+
+  if (pill && dot && lbl) {
+    dot.textContent = icon;
+    lbl.textContent = text;
+    pill.style.color = color;
+    pill.style.background = bg;
+    pill.style.borderColor = border;
+    pill.title = data.reason || "Instagram Account Health & Cooldown Guard";
+  }
+  if (modalBadge) {
+    modalBadge.textContent = `${icon} ${text}`;
+    modalBadge.style.color = color;
+  }
+  if (scanBtn) {
+    scanBtn.disabled = !data.safe_to_scan;
+    scanBtn.style.opacity = data.safe_to_scan ? "1" : "0.55";
+  }
+}
+
+async function refreshIgHealthPill() {
+  try {
+    const resp = await fetch("/api/chat/ig/health");
+    if (!resp.ok) return;
+    const data = await resp.json();
+    renderIgHealthPill(data);
+  } catch (_) {}
+}
+
+function startIgHealthPolling() {
+  refreshIgHealthPill();
+  if (_igCooldownTimerId) clearInterval(_igCooldownTimerId);
+  _igCooldownTimerId = setInterval(() => {
+    if (_igCooldownRemaining > 0) {
+      _igCooldownRemaining -= 1;
+      if (_igHealthState) {
+        _igHealthState.cooldown_remaining_seconds = _igCooldownRemaining;
+        if (_igCooldownRemaining <= 0) {
+          refreshIgHealthPill();
+        } else {
+          renderIgHealthPill(_igHealthState);
+        }
+      }
+    }
+  }, 1000);
+  setInterval(refreshIgHealthPill, 15000);
+}
+
+async function runAutoStealthIgScan() {
+  const input = document.getElementById("ig-auto-target-input");
+  const statusEl = document.getElementById("ig-auto-scan-status");
+  const btn = document.getElementById("ig-auto-scan-btn");
+  const target = (input?.value || "").trim().replace(/^@/, "");
+
+  if (!target) {
+    if (statusEl) {
+      statusEl.style.display = "block";
+      statusEl.style.color = "#f59e0b";
+      statusEl.textContent = "Please enter a target Instagram username.";
+    }
+    return;
+  }
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⏳ Scanning...";
+  }
+  if (statusEl) {
+    statusEl.style.display = "block";
+    statusEl.style.color = "#38bdf8";
+    statusEl.textContent = `Launching headless Chromium stealth collector for @${target} (15–35s)...`;
+  }
+
+  try {
+    const resp = await fetch("/api/chat/ig/auto_collect", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        username: target,
+        conversation_id: State?.conversationId || null,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) {
+      throw new Error(data.detail || `HTTP ${resp.status}`);
+    }
+    if (data.ig_health) renderIgHealthPill(data.ig_health);
+    closeInstagramSessionModal();
+    if (typeof handleServerResponse === "function") {
+      handleServerResponse(data);
+    }
+  } catch (err) {
+    if (statusEl) {
+      statusEl.style.color = "#ef4444";
+      statusEl.textContent = `❌ ${err.message}`;
+    }
+    refreshIgHealthPill();
+  } finally {
+    if (btn) {
+      btn.textContent = "🚀 Launch Scan";
+    }
+    refreshIgHealthPill();
+  }
+}
+
+document.addEventListener("DOMContentLoaded", startIgHealthPolling);

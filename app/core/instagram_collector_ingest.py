@@ -269,6 +269,129 @@ def _normalize_posts(raw_posts: list[dict[str, Any]], target_username: str) -> l
     return posts
 
 
+def _compute_activity_rhythm(
+    own_posts: list[dict[str, Any]],
+    tagged_posts: list[dict[str, Any]],
+    mined_comments: list[dict[str, Any]],
+) -> dict[str, Any]:
+    """Analyze timestamps in IST (UTC+05:30) to infer target's peak active windows."""
+    from datetime import datetime as _dt, timedelta, timezone as _tz
+
+    ist_offset = timedelta(hours=5, minutes=30)
+    buckets = {
+        "Morning (06:00–11:59 IST)": 0,
+        "Afternoon (12:00–16:59 IST)": 0,
+        "Evening (17:00–21:59 IST)": 0,
+        "Late Night (22:00–05:59 IST)": 0,
+    }
+    total_events = 0
+
+    def _bucket_dt(dt_val: _dt) -> None:
+        nonlocal total_events
+        local_dt = dt_val.astimezone(_tz.utc) + ist_offset
+        hr = local_dt.hour
+        if 6 <= hr < 12:
+            buckets["Morning (06:00–11:59 IST)"] += 1
+        elif 12 <= hr < 17:
+            buckets["Afternoon (12:00–16:59 IST)"] += 1
+        elif 17 <= hr < 22:
+            buckets["Evening (17:00–21:59 IST)"] += 1
+        else:
+            buckets["Late Night (22:00–05:59 IST)"] += 1
+        total_events += 1
+
+    for p in own_posts:
+        raw_ts = p.get("taken_at") or ""
+        if raw_ts:
+            try:
+                _bucket_dt(_dt.fromisoformat(raw_ts.replace("Z", "+00:00")))
+            except Exception:
+                pass
+
+    for tp in tagged_posts:
+        ts = tp.get("taken_at")
+        if isinstance(ts, (int, float)) and ts > 0:
+            _bucket_dt(_dt.fromtimestamp(ts, tz=_tz.utc))
+
+    for c in mined_comments:
+        if not c.get("is_target"):
+            continue
+        ts = c.get("created_at")
+        if isinstance(ts, (int, float)) and ts > 0:
+            _bucket_dt(_dt.fromtimestamp(ts, tz=_tz.utc))
+
+    peak_window = max(buckets.items(), key=lambda kv: kv[1])[0] if total_events > 0 else "Insufficient timestamp signals"
+    return {
+        "total_events": total_events,
+        "peak_window": peak_window,
+        "buckets": buckets,
+    }
+
+
+def _rank_closest_friends(
+    target_username: str,
+    mutual_accounts: list[dict[str, Any]],
+    tagged_posts: list[dict[str, Any]],
+    mined_comments: list[dict[str, Any]],
+    highlights_payload: dict[str, Any],
+) -> list[dict[str, Any]]:
+    """Score connected handles across mutuals, tags, comments, and story highlights."""
+    clean_target = target_username.strip().lower().lstrip("@")
+    scores: dict[str, dict[str, Any]] = {}
+
+    def _ensure(uname: str) -> dict[str, Any]:
+        u = uname.strip().lower().lstrip("@")
+        if u not in scores:
+            scores[u] = {"username": u, "score": 0, "signals": set()}
+        return scores[u]
+
+    for m in mutual_accounts:
+        uname = (m.get("username") or "").strip().lower()
+        if uname and uname != clean_target:
+            entry = _ensure(uname)
+            entry["score"] += 3
+            entry["signals"].add("Mutual")
+
+    for tp in tagged_posts:
+        author = (tp.get("author") or {}).get("username", "").strip().lower()
+        if author and author not in ("", "friend", "tagged_collaborator", clean_target):
+            entry = _ensure(author)
+            entry["score"] += 4
+            entry["signals"].add("Tagged Target")
+        for ct in tp.get("co_tagged_users", []):
+            cu = (ct.get("username") or "").strip().lower()
+            if cu and cu != clean_target:
+                entry = _ensure(cu)
+                entry["score"] += 2
+                entry["signals"].add("Co-Tagged")
+
+    for c in mined_comments:
+        c_auth = (c.get("author") or "").strip().lower()
+        p_auth = (c.get("post_author") or "").strip().lower()
+        if c.get("is_target") and p_auth and p_auth != clean_target:
+            entry = _ensure(p_auth)
+            entry["score"] += 4
+            entry["signals"].add("Target Commented")
+        elif c_auth and c_auth != clean_target and p_auth == clean_target:
+            entry = _ensure(c_auth)
+            entry["score"] += 3
+            entry["signals"].add("Commented on Target")
+
+    for hc in highlights_payload.get("tagged_companions", []):
+        hu = (hc.get("username") or "").strip().lower()
+        if hu and hu != clean_target:
+            entry = _ensure(hu)
+            entry["score"] += 3
+            entry["signals"].add("Story Highlight")
+
+    ranked = sorted(scores.values(), key=lambda x: x["score"], reverse=True)[:10]
+    return [
+        {"username": r["username"], "score": r["score"], "signals": sorted(r["signals"])}
+        for r in ranked
+        if r["score"] > 3 or len(r["signals"]) > 1
+    ]
+
+
 def _normalize_comments(
     raw_comments: list[dict[str, Any]],
     target_username: str,
@@ -525,7 +648,15 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
 
         await asyncio.gather(*[_enrich_tagged(p) for p in vision_targets], return_exceptions=True)
 
-    # Synthesize Engagement + Network Graph
+    # Synthesize Engagement + Network Graph + Activity Rhythm + Closest Friends
+    activity_rhythm = _compute_activity_rhythm(own_posts, tagged_posts, mined_comments)
+    closest_friends = _rank_closest_friends(
+        target_username=target_username,
+        mutual_accounts=mutual_accounts,
+        tagged_posts=tagged_posts,
+        mined_comments=mined_comments,
+        highlights_payload=highlights_payload,
+    )
     ledger = synthesize_tagged_and_comments_ledger(target_username, tagged_posts, mined_comments)
     comments_analysis = analyze_comments_activity(
         mined_comments,
@@ -730,6 +861,23 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
     if mutual_accounts:
         mutual_pills = ", ".join(f"`@{m['username']}`" for m in mutual_accounts[:12])
         sections.append(f"#### 🤝 Inner Circle / Mutual Connections (`{len(mutual_accounts)}` detected)\n{mutual_pills}")
+
+    if closest_friends:
+        cf_lines = ["#### 🕸️ Closest Real-Life Friends (Multi-Signal Ranked)"]
+        for idx, cf in enumerate(closest_friends[:6], 1):
+            sigs = " · ".join(cf["signals"])
+            cf_lines.append(f"- **{idx}. `@{cf['username']}`** *(Score: {cf['score']} — {sigs})*")
+        sections.append("\n".join(cf_lines))
+
+    if activity_rhythm["total_events"] > 0:
+        r_lines = [
+            f"#### 🕒 Activity Rhythm & Active Hours (`{activity_rhythm['total_events']}` timestamped signals)",
+            f"- **Peak Active Window:** **{activity_rhythm['peak_window']}**",
+        ]
+        for w_name, cnt in activity_rhythm["buckets"].items():
+            if cnt > 0:
+                r_lines.append(f"  - {w_name}: `{cnt}` events")
+        sections.append("\n".join(r_lines))
 
     # 2. Target's Published Posts & Media Activity
     if own_posts:

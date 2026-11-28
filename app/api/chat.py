@@ -1533,32 +1533,24 @@ async def set_instagram_session_endpoint(
     return res_payload
 
 
-@router.post("/ingest-ig-collector", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
-async def ingest_ig_collector_endpoint(
-    req: IgCollectorIngestRequest,
+def _persist_ig_collector_result(
+    enriched: dict[str, Any],
+    conversation_id: str | None,
+    db: Session,
     request: Request,
-    db: Session = Depends(get_db),
+    *,
+    source_label: str = "Safe Browser",
 ) -> dict[str, Any]:
-    """
-    Ingests browser-collected Instagram JSON (following, tagged posts, comments,
-    highlights) captured inside the user's real browser session without risking
-    server-side cookie bans, then runs full AI enrichment and returns UI cards.
-    """
-    from app.core.instagram_collector_ingest import ingest_browser_collected_instagram_data
-
-    if not req.collector_data or not isinstance(req.collector_data, dict):
-        raise HTTPException(status_code=400, detail="collector_data JSON object is required")
-
-    enriched = await ingest_browser_collected_instagram_data(req.collector_data)
+    """Persist enriched Instagram collector results into conversation state and SQLite."""
     target_username = enriched["username"]
     ws_id = get_workspace_id(request)
 
-    if req.conversation_id:
-        state = _get_or_restore_conversation(req.conversation_id, db, request)
-        conv_id = req.conversation_id
+    if conversation_id:
+        state = _get_or_restore_conversation(conversation_id, db, request)
+        conv_id = conversation_id
     else:
         case = Case(
-            title=f"IG Safe Collector: @{target_username}",
+            title=f"IG {source_label}: @{target_username}",
             purpose="Browser-Native OSINT",
             authorization_acknowledged=True,
         )
@@ -1568,7 +1560,7 @@ async def ingest_ig_collector_endpoint(
         conv_doc = conv_repo.create(
             title=f"Target: @{target_username}",
             purpose="Browser-Native OSINT",
-            initial_message=f"Safe browser-collected Instagram recon for @{target_username}",
+            initial_message=f"{source_label} Instagram recon for @{target_username}",
             case_id=case.id,
             workspace_id=ws_id,
             db=db,
@@ -1577,7 +1569,7 @@ async def ingest_ig_collector_endpoint(
         state = InvestigationChatState(
             conversation_id=conv_id,
             case_id=case.id,
-            user_objective=f"Safe browser-collected Instagram recon for @{target_username}",
+            user_objective=f"{source_label} Instagram recon for @{target_username}",
             status="done",
             primary_vector="instagram",
         )
@@ -1585,13 +1577,12 @@ async def ingest_ig_collector_endpoint(
         msg_repo.add_message(
             conv_id,
             "user",
-            f"Safe browser-collected Instagram recon for @{target_username}",
+            f"{source_label} Instagram recon for @{target_username}",
             case_id=case.id,
             message_type="initial",
             db=db,
         )
 
-    # Sync target handle clue into state & SQLite
     state.primary_vector = "instagram"
     existing_norms = {c.normalized_value for c in state.extracted_clues}
     if target_username and target_username.lower() not in existing_norms:
@@ -1603,7 +1594,7 @@ async def ingest_ig_collector_endpoint(
                 normalized_value=target_username.lower(),
                 platform="instagram",
                 safe_to_process=True,
-                rationale="Collected via Safe Browser Bridge",
+                rationale=f"Collected via {source_label}",
             ),
         )
         if state.case_id:
@@ -1653,6 +1644,83 @@ async def ingest_ig_collector_endpoint(
     res["suggested_followups"] = enriched.get("suggested_followups", [])
     res["clues"] = enriched.get("clues", [])
     return res
+
+
+@router.get("/ig/health", response_model=dict[str, Any])
+async def get_ig_account_health() -> dict[str, Any]:
+    """Return live Instagram rate-limit quota and cooldown countdown."""
+    from app.core.ig_rate_guard import ig_rate_guard
+    return ig_rate_guard.get_health_status()
+
+
+class IgAutoCollectRequest(BaseModel):
+    username: str
+    conversation_id: str | None = None
+    max_following_pages: int = 12
+    max_followers_pages: int = 8
+
+
+@router.post("/ig/auto_collect", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def auto_collect_ig_endpoint(
+    req: IgAutoCollectRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Launch automated headless Chromium (Playwright) with the saved sessionid
+    to collect full Instagram OSINT safely with rate-guard cooldown protection.
+    """
+    from app.core.ig_playwright_collector import collect_instagram_via_playwright
+    from app.core.ig_rate_guard import ig_rate_guard
+    from app.core.instagram_collector_ingest import ingest_browser_collected_instagram_data
+
+    clean_user = (req.username or "").strip().lstrip("@")
+    if not clean_user:
+        raise HTTPException(status_code=400, detail="Target username is required")
+
+    try:
+        raw_payload = await collect_instagram_via_playwright(
+            clean_user,
+            max_following_pages=req.max_following_pages,
+            max_followers_pages=req.max_followers_pages,
+        )
+    except RuntimeError as rate_exc:
+        raise HTTPException(status_code=429, detail=str(rate_exc))
+    except ValueError as cfg_exc:
+        raise HTTPException(status_code=400, detail=str(cfg_exc))
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Playwright collection error: {exc}")
+
+    enriched = await ingest_browser_collected_instagram_data(raw_payload)
+    res = _persist_ig_collector_result(
+        enriched,
+        req.conversation_id,
+        db,
+        request,
+        source_label="Auto Stealth Browser",
+    )
+    res["ig_health"] = ig_rate_guard.get_health_status()
+    return res
+
+
+@router.post("/ingest-ig-collector", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
+async def ingest_ig_collector_endpoint(
+    req: IgCollectorIngestRequest,
+    request: Request,
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Ingests browser-collected Instagram JSON (following, tagged posts, comments,
+    highlights) captured inside the user's real browser session without risking
+    server-side cookie bans, then runs full AI enrichment and returns UI cards.
+    """
+    from app.core.instagram_collector_ingest import ingest_browser_collected_instagram_data
+
+    if not req.collector_data or not isinstance(req.collector_data, dict):
+        raise HTTPException(status_code=400, detail="collector_data JSON object is required")
+
+    enriched = await ingest_browser_collected_instagram_data(req.collector_data)
+    return _persist_ig_collector_result(enriched, req.conversation_id, db, request)
 
 
 @router.post("/conversations/{conversation_id}/approve", response_model=dict[str, Any], dependencies=[Depends(rate_limit_expensive)])
