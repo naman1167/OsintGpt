@@ -304,7 +304,12 @@ def _compute_activity_rhythm(
         raw_ts = p.get("taken_at") or ""
         if raw_ts:
             try:
-                _bucket_dt(_dt.fromisoformat(raw_ts.replace("Z", "+00:00")))
+                if isinstance(raw_ts, (int, float)):
+                    _bucket_dt(_dt.fromtimestamp(float(raw_ts), tz=_tz.utc))
+                elif str(raw_ts).replace(".", "", 1).isdigit():
+                    _bucket_dt(_dt.fromtimestamp(float(raw_ts), tz=_tz.utc))
+                else:
+                    _bucket_dt(_dt.fromisoformat(str(raw_ts).replace("Z", "+00:00")))
             except Exception:
                 pass
 
@@ -388,7 +393,7 @@ def _rank_closest_friends(
     return [
         {"username": r["username"], "score": r["score"], "signals": sorted(r["signals"])}
         for r in ranked
-        if r["score"] > 3 or len(r["signals"]) > 1
+        if r["score"] >= 3 or len(r["signals"]) >= 1
     ]
 
 
@@ -967,6 +972,40 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
 
     final_message = "\n\n---\n\n".join(sections)
 
+    # Normalize closest friends for frontend & API contracts
+    closest_friends_normalized = [
+        {
+            "username": cf["username"],
+            "score": cf["score"],
+            "affinity_score": cf["score"],
+            "reasons": cf.get("signals", []),
+            "signals": cf.get("signals", []),
+        }
+        for cf in closest_friends
+    ] if closest_friends else None
+
+    # Normalize chrono activity rhythm for frontend radar & API contracts
+    total_rhythm_events = activity_rhythm.get("total_events", 0)
+    chrono_rhythm_payload = None
+    if total_rhythm_events > 0:
+        b_raw = activity_rhythm.get("buckets", {})
+        m_cnt = b_raw.get("Morning (06:00–11:59 IST)", 0)
+        a_cnt = b_raw.get("Afternoon (12:00–16:59 IST)", 0)
+        e_cnt = b_raw.get("Evening (17:00–21:59 IST)", 0)
+        l_cnt = b_raw.get("Late Night (22:00–05:59 IST)", 0)
+        chrono_rhythm_payload = {
+            "total_posts_analyzed": total_rhythm_events,
+            "total_events": total_rhythm_events,
+            "peak_active_window": activity_rhythm.get("peak_window", "Unknown"),
+            "peak_window": activity_rhythm.get("peak_window", "Unknown"),
+            "buckets": {
+                "morning": {"count": m_cnt, "percentage": int(round(100 * m_cnt / total_rhythm_events))},
+                "afternoon": {"count": a_cnt, "percentage": int(round(100 * a_cnt / total_rhythm_events))},
+                "evening": {"count": e_cnt, "percentage": int(round(100 * e_cnt / total_rhythm_events))},
+                "late_night": {"count": l_cnt, "percentage": int(round(100 * l_cnt / total_rhythm_events))},
+            },
+        }
+
     return {
         "username": target_username,
         "profile": profile,
@@ -977,6 +1016,8 @@ async def ingest_browser_collected_instagram_data(collector_data: dict[str, Any]
         "engagement": engagement_payload,
         "highlights": highlights_payload if highlights_payload["total_highlights"] > 0 else None,
         "chrono_timeline": chrono_timeline_payload,
+        "closest_friends": closest_friends_normalized,
+        "chrono_rhythm": chrono_rhythm_payload,
         "suggested_followups": [
             f"Probe password recovery & masked email for @{target_username}",
             f"Run cross-platform handle sweep for @{target_username}",

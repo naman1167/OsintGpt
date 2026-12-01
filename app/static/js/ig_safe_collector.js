@@ -40,7 +40,7 @@
     if (segs.length > 0 && !RESERVED_PATHS.has(segs[0].toLowerCase())) {
       return segs[0].replace(/^@/, "").trim();
     }
-    const manual = window.prompt("Enter target Instagram username (e.g. swaraj_wattamwar1):");
+    const manual = window.prompt("Enter target Instagram username (e.g. target_user):");
     return manual ? manual.replace(/^@/, "").trim() : "";
   }
 

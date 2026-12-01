@@ -1,3 +1,256 @@
+
+// ────────────────────────────────────────────────────────────────
+// ARGUS PRELOADER & INTEL HUB TOGGLE
+// ────────────────────────────────────────────────────────────────
+function toggleReconHub(forceOpen) {
+  const hub = document.getElementById("recon-hub");
+  const layout = document.querySelector(".chat-layout");
+  const toggleBtn = document.getElementById("hub-toggle-btn") || document.getElementById("recon-hub-toggle");
+  const toggleText = document.getElementById("hub-toggle-btn-label") || document.getElementById("recon-toggle-text");
+  if (!hub) return;
+
+  let shouldCollapse;
+  if (typeof forceOpen === "boolean") {
+    shouldCollapse = !forceOpen;
+  } else {
+    shouldCollapse = !hub.classList.contains("is-collapsed");
+  }
+
+  if (shouldCollapse) {
+    hub.classList.add("is-collapsed");
+    if (layout) layout.classList.add("hub-collapsed");
+    if (toggleText) toggleText.textContent = "[ ⌖ SHOW INTEL ]";
+    if (toggleBtn) {
+      toggleBtn.classList.remove("active");
+      toggleBtn.classList.add("active-collapsed");
+    }
+    localStorage.setItem("argus_intel_hub_collapsed", "true");
+  } else {
+    hub.classList.remove("is-collapsed");
+    if (layout) layout.classList.remove("hub-collapsed");
+    if (toggleText) toggleText.textContent = "[ ⌖ HIDE INTEL ]";
+    if (toggleBtn) {
+      toggleBtn.classList.add("active");
+      toggleBtn.classList.remove("active-collapsed");
+    }
+    localStorage.setItem("argus_intel_hub_collapsed", "false");
+  }
+}
+window.toggleReconHub = toggleReconHub;
+
+function initReconHubToggle() {
+  const isExplicitlyCollapsed = localStorage.getItem("argus_intel_hub_collapsed") === "true";
+  const isSmallScreen = window.innerWidth < 1080;
+  // If small screen or user explicitly collapsed it, collapse it; otherwise default to OPEN on desktop!
+  if (isExplicitlyCollapsed || isSmallScreen) {
+    toggleReconHub(false);
+  } else {
+    toggleReconHub(true);
+  }
+}
+
+window.togglePreloaderAudio = function(e) {
+  if (e) e.stopPropagation();
+  const video = document.getElementById("preloader-video");
+  const audio = document.getElementById("preloader-audio");
+  const btn = document.getElementById("preloader-sound-btn");
+  if (!video) return;
+
+  const isMuted = video.muted;
+  if (isMuted) {
+    video.muted = false;
+    video.volume = 1.0;
+    if (audio) {
+      audio.currentTime = video.currentTime || 0;
+      audio.volume = 1.0;
+      audio.play().catch(() => {});
+    }
+    if (btn) btn.textContent = "[ 🔊 SFX: ACTIVE ]";
+  } else {
+    video.muted = true;
+    if (audio) {
+      try { audio.pause(); } catch (_) {}
+    }
+    if (btn) btn.textContent = "[ 🔇 SFX: MUTED ]";
+  }
+};
+
+function initArgusPreloader() {
+  const preloader = document.getElementById("argus-preloader");
+  if (!preloader) return;
+
+  const video = document.getElementById("preloader-video");
+  const audio = document.getElementById("preloader-audio");
+  const fill = document.getElementById("preloader-video-fill");
+  const hudStatus = document.getElementById("preloader-hud-status");
+  const soundBtn = document.getElementById("preloader-sound-btn");
+
+  let dismissed = false;
+  window.dismissArgusPreloader = function() {
+    if (dismissed) return;
+    dismissed = true;
+    if (video) {
+      try { video.pause(); } catch (_) {}
+    }
+    if (audio) {
+      try {
+        if (window.gsap) {
+          gsap.to(audio, { volume: 0, duration: 0.4, onComplete: () => { try { audio.pause(); } catch(_) {} } });
+        } else {
+          audio.pause();
+        }
+      } catch (_) {}
+    }
+    if (window.gsap) {
+      gsap.to(preloader, {
+        opacity: 0,
+        scale: 0.98,
+        duration: 0.6,
+        ease: "power2.inOut",
+        onComplete: () => {
+          preloader.style.display = "none";
+        }
+      });
+    } else {
+      preloader.style.opacity = "0";
+      preloader.style.transition = "opacity 0.5s ease";
+      setTimeout(() => { preloader.style.display = "none"; }, 500);
+    }
+  };
+
+  const syncAndPlayAudio = () => {
+    if (audio && video) {
+      audio.currentTime = video.currentTime || 0;
+      audio.volume = 1.0;
+      audio.play().catch(() => {});
+    }
+  };
+
+  // User gesture unlocks unmuted audio seamlessly
+  const unlockAudio = () => {
+    if (video) {
+      video.muted = false;
+      video.volume = 1.0;
+    }
+    syncAndPlayAudio();
+    if (soundBtn) soundBtn.textContent = "[ 🔊 SFX: ACTIVE ]";
+    window.removeEventListener("click", unlockAudio);
+    window.removeEventListener("keydown", unlockAudio);
+    window.removeEventListener("touchstart", unlockAudio);
+  };
+  window.addEventListener("click", unlockAudio, { once: true });
+  window.addEventListener("keydown", unlockAudio, { once: true });
+  window.addEventListener("touchstart", unlockAudio, { once: true });
+
+  if (video) {
+    video.addEventListener("timeupdate", () => {
+      if (video.duration && fill) {
+        const pct = (video.currentTime / video.duration) * 100;
+        fill.style.width = pct + "%";
+        if (pct > 25 && pct <= 65 && hudStatus) {
+          hudStatus.textContent = "ARGUS OWL GLIDER DEPLOYED // ENGAGING AIRSPACE...";
+        } else if (pct > 65 && hudStatus) {
+          hudStatus.textContent = "ARGUS EMBLEM SECURED // SYSTEM RECON READY";
+        }
+      }
+    });
+
+    video.addEventListener("ended", () => {
+      setTimeout(window.dismissArgusPreloader, 600);
+    });
+
+    // Try unmuted first; fallback to muted if browser blocks autoplay policy
+    video.muted = false;
+    video.volume = 1.0;
+    const playPromise = video.play();
+    if (playPromise !== undefined) {
+      playPromise.then(() => {
+        syncAndPlayAudio();
+      }).catch(() => {
+        // Autoplay policy prevented unmuted audio
+        video.muted = true;
+        video.play().catch(() => {
+          setTimeout(window.dismissArgusPreloader, 3200);
+        });
+        if (soundBtn) soundBtn.textContent = "[ 🔇 TAP FOR SFX ]";
+      });
+    }
+  } else {
+    setTimeout(window.dismissArgusPreloader, 1500);
+  }
+}
+
+// ────────────────────────────────────────────────────────────────
+// SENTINEL PERCHED OWL BLINKING MECHANISM
+// ────────────────────────────────────────────────────────────────
+function initSentinelOwlBlink() {
+  const leftUpper = document.querySelector(".eye-socket-left .eyelid-upper");
+  const leftLower = document.querySelector(".eye-socket-left .eyelid-lower");
+  const rightUpper = document.querySelector(".eye-socket-right .eyelid-upper");
+  const rightLower = document.querySelector(".eye-socket-right .eyelid-lower");
+  const leftGlow = document.querySelector(".eye-socket-left .sentinel-ocular-glow");
+  const rightGlow = document.querySelector(".eye-socket-right .sentinel-ocular-glow");
+
+  if (!leftUpper || !rightUpper) return;
+
+  function doBlink(isDouble) {
+    // Close eyelids
+    leftUpper.style.transform = "scaleY(1)";
+    if (leftLower) leftLower.style.transform = "scaleY(1)";
+    rightUpper.style.transform = "scaleY(1)";
+    if (rightLower) rightLower.style.transform = "scaleY(1)";
+    if (leftGlow) leftGlow.style.opacity = "0";
+    if (rightGlow) rightGlow.style.opacity = "0";
+
+    setTimeout(() => {
+      // Open eyelids
+      leftUpper.style.transform = "scaleY(0)";
+      if (leftLower) leftLower.style.transform = "scaleY(0)";
+      rightUpper.style.transform = "scaleY(0)";
+      if (rightLower) rightLower.style.transform = "scaleY(0)";
+      if (leftGlow) leftGlow.style.opacity = "1";
+      if (rightGlow) rightGlow.style.opacity = "1";
+
+      if (isDouble) {
+        setTimeout(() => {
+          // Secondary quick flutter
+          leftUpper.style.transform = "scaleY(0.85)";
+          rightUpper.style.transform = "scaleY(0.85)";
+          setTimeout(() => {
+            leftUpper.style.transform = "scaleY(0)";
+            rightUpper.style.transform = "scaleY(0)";
+          }, 80);
+        }, 120);
+      }
+    }, 110);
+  }
+
+  // Periodic random blinking loop (every 3 to 5.5 seconds)
+  function scheduleNextBlink() {
+    const delay = Math.floor(Math.random() * 2500) + 3000;
+    setTimeout(() => {
+      const isDouble = Math.random() > 0.65;
+      doBlink(isDouble);
+      scheduleNextBlink();
+    }, delay);
+  }
+  scheduleNextBlink();
+
+  // Attentive blink when typing in composer
+  const ta = document.getElementById("composer-textarea");
+  if (ta) {
+    let lastTypingBlink = 0;
+    ta.addEventListener("input", () => {
+      const now = Date.now();
+      if (now - lastTypingBlink > 2800) {
+        lastTypingBlink = now;
+        doBlink(true);
+      }
+    });
+  }
+}
+window.initSentinelOwlBlink = initSentinelOwlBlink;
+
 /* ================================================================
    OsintGpt Chat UI — JavaScript
    State machine, polling, activity timeline, report renderer
@@ -393,6 +646,9 @@ document.addEventListener("DOMContentLoaded", () => {
   wireAttach();
   autoGrowTextarea();
   setStatus("ready", "READY");
+  initReconHubToggle();
+  initArgusPreloader();
+  initSentinelOwlBlink();
 
   // Check URL query for existing conversation parameter (?c=...)
   const urlParams = new URLSearchParams(window.location.search);
@@ -606,12 +862,12 @@ function appendFindingAnimation(targets) {
   const progressEl = document.getElementById(`${animId}-progress`);
 
   const tickerMessages = [
-    "⚡ Pinging 750+ Social & Developer Registries for matching handles...",
-    "📧 Querying Holehe 120+ Email Gateways (Instagram, Google, Spotify, Microsoft)...",
-    "📱 Querying Telecom HLR, Circle & Active WhatsApp Endpoint...",
-    "🔍 Scanning Public Search Dorks & Breach Paste Archives...",
-    "🔗 Cross-Referencing Multi-Hop Entity Identifiers & Identity Graph...",
-    "🌐 Synthesizing High-Density Verified Intelligence Dossier..."
+    "[PROBE] Pinging 750+ Social & Developer Registries for matching handles...",
+    "[GATEWAY] Querying Holehe 120+ Email Gateways (Instagram, Google, Spotify, Microsoft)...",
+    "[TELECOM] Querying Telecom HLR, Circle & Active WhatsApp Endpoint...",
+    "[DORK] Scanning Public Search Dorks & Breach Paste Archives...",
+    "[GRAPH] Cross-Referencing Multi-Hop Entity Identifiers & Identity Graph...",
+    "[SYS] Synthesizing High-Density Verified Intelligence Dossier..."
   ];
 
   let tickIdx = 0;
@@ -647,7 +903,7 @@ function completeFindingAnimation(animId) {
   const progressEl = document.getElementById(`${animId}-progress`);
 
   if (titleEl) {
-    titleEl.textContent = "[ ✓ RECONNAISSANCE PROBES COMPLETE ]";
+    titleEl.textContent = "[ [OK] RECONNAISSANCE PROBES COMPLETE ]";
     titleEl.style.color = "var(--emerald)";
   }
   if (tickerEl) {
@@ -732,6 +988,13 @@ async function approvePlan(approved) {
 
 async function handleStop() {
   State.userStopped = true;
+  if (State.activeFlightAudio) {
+    try {
+      State.activeFlightAudio.pause();
+      State.activeFlightAudio.currentTime = 0;
+    } catch (_) {}
+    State.activeFlightAudio = null;
+  }
   if (State.abortController) {
     try { State.abortController.abort(); } catch (_) {}
     State.abortController = null;
@@ -808,6 +1071,24 @@ async function handleServerResponse(data, fromPoll = false) {
     if (!State.renderedCardKeys.has(sgKey)) {
       State.renderedCardKeys.add(sgKey);
       appendSocialGraphCard(data.social_graph);
+    }
+  }
+
+  // Closest Friends & Inner Circle Card
+  if (data.closest_friends && data.closest_friends.length > 0) {
+    const cfKey = `cf-${data.closest_friends.map(f => f.username).join(',')}`;
+    if (!State.renderedCardKeys.has(cfKey)) {
+      State.renderedCardKeys.add(cfKey);
+      appendClosestFriendsCard(data.closest_friends);
+    }
+  }
+
+  // Chrono-Rhythm Activity Radar Card
+  if (data.chrono_rhythm && data.chrono_rhythm.total_posts_analyzed > 0) {
+    const crKey = `cr-${data.chrono_rhythm.total_posts_analyzed}-${data.chrono_rhythm.peak_active_window || ''}`;
+    if (!State.renderedCardKeys.has(crKey)) {
+      State.renderedCardKeys.add(crKey);
+      appendChronoRhythmCard(data.chrono_rhythm);
     }
   }
 
@@ -933,7 +1214,7 @@ async function handleServerResponse(data, fromPoll = false) {
     if (liveCard) {
       liveCard.querySelectorAll(".activity-icon.running").forEach(el => {
         el.className = "activity-icon complete";
-        el.innerHTML = "✓";
+        el.innerHTML = "[OK]";
       });
       liveCard.querySelectorAll(".activity-badge").forEach(el => {
         if (el.textContent.trim().toLowerCase() === "running") {
@@ -1075,6 +1356,18 @@ function downloadText(text, filename) {
 }
 
 // ────────────────────────────────────────────────────────────────
+function fillExamplePrompt(text) {
+  const ta = document.getElementById("composer-textarea");
+  if (!ta) return;
+  ta.value = text;
+  ta.dispatchEvent(new Event("input"));
+  ta.focus();
+  try {
+    ta.setSelectionRange(ta.value.length, ta.value.length);
+  } catch (e) {}
+}
+window.fillExamplePrompt = fillExamplePrompt;
+
 // DOM helpers — renderers (NO EMOJIS)
 // ────────────────────────────────────────────────────────────────
 function appendMessage(role, text) {
@@ -1084,11 +1377,59 @@ function appendMessage(role, text) {
 
   const avatar = document.createElement("div");
   avatar.className = `message-avatar ${isAI ? "ai-avatar" : "user-avatar"}`;
-  avatar.textContent = isAI ? "AR" : "YOU";
+  if (isAI) {
+    avatar.innerHTML = `<img src="/static/img/argus-owl-icon.png" alt="AR" style="width:100%;height:100%;object-fit:cover;border-radius:4px;">`;
+  } else {
+    avatar.textContent = "YOU";
+  }
 
   const bubble = document.createElement("div");
   bubble.className = "message-bubble";
   bubble.innerHTML = renderMarkdown(text);
+
+  // If this is an AI message providing an operational briefing or initial greeting, attach quick dispatch action chips
+  const lowerText = (text || "").toLowerCase();
+  const isBriefingOrGreeting = isAI && (
+    lowerText.includes("argus recon core") ||
+    lowerText.includes("system online") ||
+    lowerText.includes("operational surveillance vectors") ||
+    lowerText.includes("operational reconnaissance vectors") ||
+    lowerText.includes("reconnaissance vectors") ||
+    lowerText.includes("investigation buddy") ||
+    lowerText.includes("what's on your radar") ||
+    lowerText.includes("kya kar sakte") ||
+    lowerText.includes("haan bhai") ||
+    lowerText.includes("batao, kis par")
+  );
+
+  if (isBriefingOrGreeting) {
+    const tray = document.createElement("div");
+    tray.className = "tactical-launchpad-tray";
+    tray.innerHTML = `
+      <div class="tray-title">// TACTICAL CAPABILITY DISPATCH:</div>
+      <div class="tray-chips-grid">
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Investigate Instagram account @')">
+          <span class="chip-accent">[ ⌖ ]</span> Deep Scan Instagram Handle
+        </button>
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Extract metadata and reverse search avatar for ')">
+          <span class="chip-accent">[ ⌖ ]</span> Avatar &amp; Image Forensics
+        </button>
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Probe Holehe 120+ email gateways for ')">
+          <span class="chip-accent">[ ⌖ ]</span> Holehe 120+ Email Gateways
+        </button>
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Trace phone number carrier and WhatsApp for +91-')">
+          <span class="chip-accent">[ ⌖ ]</span> Telecom &amp; Phone Trace
+        </button>
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Enumerate subdomains and DNS records for ')">
+          <span class="chip-accent">[ ⌖ ]</span> Domain &amp; Attack Surface
+        </button>
+        <button type="button" class="tactical-chip" onclick="fillExamplePrompt('Mutate handle and probe username variants for @')">
+          <span class="chip-accent">[ ⌖ ]</span> Handle Mutation Matrix
+        </button>
+      </div>
+    `;
+    bubble.appendChild(tray);
+  }
 
   row.appendChild(avatar);
   row.appendChild(bubble);
@@ -1106,55 +1447,74 @@ function appendTyping() {
 
   const avatar = document.createElement("div");
   avatar.className = "message-avatar ai-avatar";
-  avatar.textContent = "AR";
+  avatar.innerHTML = `<img src="/static/img/argus-owl-icon.png" alt="AR" style="width:100%;height:100%;object-fit:cover;border-radius:4px;">`;
 
   const phases = [
-    "Initializing intelligence graph…",
-    "Parsing selectors & target entities…",
-    "Orchestrating multi-source OSINT probes…",
-    "Correlating platform & breach telemetry…",
-    "Synthesizing evidence-backed dossier…"
+    "INITIALIZING TACTICAL RECON MATRIX...",
+    "PARSING TARGET SELECTORS & ENTITIES...",
+    "ORCHESTRATING MULTI-SOURCE OSINT PROBES...",
+    "CORRELATING PLATFORM & BREACH TELEMETRY...",
+    "SYNTHESIZING EVIDENCE-BACKED DOSSIER..."
   ];
   let phaseIndex = 0;
   const startedAt = performance.now();
 
   const card = document.createElement("div");
-  card.className = "og-thinking-card";
+  card.className = "og-thinking-card argus-drone-thinking-card";
   card.innerHTML = `
-    <div class="thinking-top-row">
-      <div class="thinking-orb-group">
-        <div class="thinking-orb-wrap" aria-hidden="true">
-          <svg class="thinking-orb-svg" viewBox="0 0 28 28">
-            <circle cx="14" cy="14" r="11.5" fill="none" stroke="rgba(16, 185, 129, 0.2)" stroke-width="1.8"></circle>
-            <circle cx="14" cy="14" r="11.5" fill="none" stroke="var(--emerald)" stroke-width="2" stroke-linecap="round" stroke-dasharray="28 48"></circle>
-            <circle cx="14" cy="14" r="7.5" fill="none" stroke="var(--cyan)" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="13 36" opacity="0.85"></circle>
-          </svg>
-          <div class="thinking-orb-inner"></div>
-        </div>
-        <span class="thinking-title-shimmer">Argus is thinking…</span>
+    <div class="drone-flight-viewport">
+      <div class="drone-crosshair tl">⌖</div>
+      <div class="drone-crosshair tr">⌖</div>
+      <div class="drone-crosshair bl">⌖</div>
+      <div class="drone-crosshair br">⌖</div>
+      <div class="drone-grid-radar"></div>
+      <div class="drone-owl-glider" id="${id}-glider">
+        <img src="/static/img/argus-flying-flapping-owl.webp" alt="Argus Recon Flight" class="flapping-owl-drone">
+        <div class="drone-pulse-radar"></div>
       </div>
-      <div class="thinking-right-meta">
-        <div class="thinking-waveform" aria-hidden="true">
-          <span class="thinking-wave-bar"></span>
-          <span class="thinking-wave-bar"></span>
-          <span class="thinking-wave-bar"></span>
-          <span class="thinking-wave-bar"></span>
-        </div>
-        <span class="thinking-timer" id="${id}-timer">0.0s</span>
-        <button type="button" class="thinking-stop-btn" title="Stop prompt" aria-label="Stop prompt" onclick="handleStop()">
-          <svg viewBox="0 0 24 24" width="8" height="8" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
-          <span>Stop</span>
-        </button>
+      <div class="drone-telemetry-overlay">
+        <span class="drone-freq-tag">FREQ: 915.00 MHz</span>
+        <span class="drone-status-tag">[RECON EN-ROUTE]</span>
       </div>
     </div>
-    <div class="thinking-phase-row" id="${id}-phase">
-      <span>${phases[0]}</span>
+    <div class="thinking-bottom-console">
+      <div class="thinking-callsign-row">
+        <span class="thinking-callsign">ARGUS RECON CORE &gt;&gt;</span>
+        <span class="thinking-phase-text" id="${id}-phase">${phases[0]}</span>
+      </div>
+      <div class="thinking-right-meta">
+        <span class="thinking-timer" id="${id}-timer">0.0s</span>
+        <button type="button" class="thinking-stop-btn" title="Abort scan" aria-label="Abort scan" onclick="handleStop()">
+          <svg viewBox="0 0 24 24" width="8" height="8" fill="currentColor" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/></svg>
+          <span>ABORT</span>
+        </button>
+      </div>
     </div>
   `;
 
   row.appendChild(avatar);
   row.appendChild(card);
   Dom.stream.appendChild(row);
+
+  // GSAP Flight Mechanics for Argus Owl
+  const gliderEl = card.querySelector(`#${id}-glider`);
+  if (window.gsap && gliderEl) {
+    gsap.timeline({ repeat: -1, yoyo: true })
+      .to(gliderEl, {
+        x: 45,
+        y: -6,
+        rotation: 3,
+        duration: 2.0,
+        ease: "sine.inOut"
+      })
+      .to(gliderEl, {
+        x: -45,
+        y: 5,
+        rotation: -3,
+        duration: 2.2,
+        ease: "sine.inOut"
+      });
+  }
   scrollBottom();
 
   const timerEl = card.querySelector(`#${id}-timer`);
@@ -1180,10 +1540,31 @@ function appendTyping() {
   row._cleanupThinking = () => {
     clearInterval(timerInterval);
     clearInterval(phaseInterval);
+    if (State.activeFlightAudio) {
+      try {
+        State.activeFlightAudio.pause();
+        State.activeFlightAudio.currentTime = 0;
+      } catch (_) {}
+      State.activeFlightAudio = null;
+    }
     if (State.activeTypingId === id) {
       State.activeTypingId = null;
     }
   };
+
+  // Play subtle tactical flight sound while thinking drone is active
+  try {
+    if (State.activeFlightAudio) {
+      try { State.activeFlightAudio.pause(); } catch (_) {}
+    }
+    const flightSfx = new Audio("/static/audio/argus-flight-sfx.mp3");
+    flightSfx.loop = true;
+    flightSfx.volume = 0.45;
+    flightSfx.play().catch(() => {});
+    State.activeFlightAudio = flightSfx;
+  } catch (err) {
+    console.debug("Audio play caught:", err);
+  }
 
   return id;
 }
@@ -1418,7 +1799,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
   if (targets.length > 1) {
     let tabsBtns = "";
     targets.forEach((t, idx) => {
-      const icon = t.type === "phone" ? "📱" : (t.type === "email" ? "📧" : "👤");
+      const icon = t.type === "phone" ? "[PHONE]" : (t.type === "email" ? "[EMAIL]" : "[TARGET]");
       const activeClass = idx === 0 ? "active" : "";
       tabsBtns += `
         <button class="scanner-target-tab ${activeClass}" id="${scannerId}-tab-${idx}" data-idx="${idx}" style="font-size:0.75rem;padding:0.35rem 0.75rem;background:${idx === 0 ? 'var(--emerald)22' : 'var(--bg-elevated)'};border:1px solid ${idx === 0 ? 'var(--emerald)' : 'var(--border-color)'};border-radius:4px;color:${idx === 0 ? 'var(--emerald)' : 'var(--text-primary)'};cursor:pointer;display:inline-flex;align-items:center;gap:0.4rem;transition:all 0.15s ease;">
@@ -1516,7 +1897,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
     if (idx >= targets.length) {
       if (progressEl) progressEl.style.width = "100%";
       if (logEl) {
-        logEl.innerHTML = `<span style="color:var(--emerald);font-weight:700">[✓ ALL ${targets.length} TARGET VECTORS SCANNED]</span> Total ${cumulativeHits} verified endpoint(s) mapped across ${cumulativeScanned} registries.`;
+        logEl.innerHTML = `<span style="color:var(--emerald);font-weight:700">[[OK] ALL ${targets.length} TARGET VECTORS SCANNED]</span> Total ${cumulativeHits} verified endpoint(s) mapped across ${cumulativeScanned} registries.`;
       }
       if (vectorProgressEl) vectorProgressEl.textContent = `${targets.length} / ${targets.length} COMPLETE`;
       updateReconHubEngineStatus("SCAN COMPLETE");
@@ -1556,7 +1937,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
       targetHeader.style.fontWeight = "700";
       targetHeader.style.fontFamily = "var(--font-mono)";
       targetHeader.style.color = "var(--emerald)";
-      const icon = target.type === "phone" ? "📱" : (target.type === "email" ? "📧" : "👤");
+      const icon = target.type === "phone" ? "[PHONE]" : (target.type === "email" ? "[EMAIL]" : "[TARGET]");
       targetHeader.innerHTML = `${icon} TARGET VECTOR [${target.type.toUpperCase()}]: ${escapeHtml(target.val)}`;
       gridEl.appendChild(targetHeader);
     }
@@ -1634,7 +2015,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
               </a>
               ${followersHtml}
               <button class="scan-btn-deep" onclick="triggerHopSearch('${escapeHtml(prof.display_name || cleanVal)}')">
-                [ 🔍 Pivot: ${escapeHtml(prof.display_name || cleanVal)} ]
+                [ [PIVOT]: ${escapeHtml(prof.display_name || cleanVal)} ]
               </button>
             </div>
           `;
@@ -1652,7 +2033,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
           );
         } else if (data.type === "complete") {
           if (tabStatus) {
-            tabStatus.textContent = `✓ ${targetHits} HITS`;
+            tabStatus.textContent = `[OK] ${targetHits} HITS`;
             tabStatus.style.color = "var(--emerald)";
           }
           if (currentSource) {
@@ -1671,7 +2052,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
 
     currentSource.onerror = () => {
       if (tabStatus) {
-        tabStatus.textContent = `✓ ${targetHits} HITS`;
+        tabStatus.textContent = `[OK] ${targetHits} HITS`;
         tabStatus.style.color = "var(--emerald)";
       }
       if (currentSource) {
@@ -1702,6 +2083,7 @@ function launchInlineLiveScan(targetsArg, depth = 1) {
 }
 
 function appendOsintgramHubCard(hubData) {
+  if (!hubData || !hubData.options || hubData.options.length === 0) return;
   const row = document.createElement("div");
   row.className = "message-row ai";
 
@@ -1726,7 +2108,7 @@ function appendOsintgramHubCard(hubData) {
 
   card.innerHTML = `
     <div class="osintgram-hub-header">
-      <div class="osintgram-hub-title">📸 [OSINTGRAM INSTAGRAM HUB: @${escapeHtml(username)}]</div>
+      <div class="osintgram-hub-title">[ARGUS RECON HUB: @${escapeHtml(username)}]</div>
       <div class="osintgram-hub-badge">Interactive Recon</div>
     </div>
     <p class="osintgram-hub-subtitle">Detected target username. Click an option below or type the command in chat:</p>
@@ -1876,9 +2258,9 @@ function appendReportCard(report) {
     <div class="report-tabs" id="${tabId}-tabs">${tabsHtml}</div>
     ${contentPanels}
     <div class="report-footer">
-      <button class="btn btn-outline btn-sm" onclick="exportReport('markdown')">[ 📥 EXPORT MARKDOWN ]</button>
-      <button class="btn btn-outline btn-sm" onclick="exportReport('json')">[ 📄 EXPORT RAW JSON ]</button>
-      <button class="btn btn-ghost btn-sm" onclick="exportReport('copy')">[ 📋 COPY BRIEFING ]</button>
+      <button class="btn btn-outline btn-sm" onclick="exportReport('markdown')">[ [EXPORT] EXPORT MARKDOWN ]</button>
+      <button class="btn btn-outline btn-sm" onclick="exportReport('json')">[ [DOC] EXPORT RAW JSON ]</button>
+      <button class="btn btn-ghost btn-sm" onclick="exportReport('copy')">[ [CLIP] COPY BRIEFING ]</button>
     </div>`;
 
   // Wire tabs
@@ -1986,7 +2368,7 @@ function appendFollowupChips(followups) {
 
   const title = document.createElement("div");
   title.className = "followup-title";
-  title.innerHTML = "⚡ RECOMMENDED NEXT PIVOTS & FOLLOW-UPS:";
+  title.innerHTML = "[ACTIONABLE PIVOTS & RECOMMENDED LEADS]";
   container.appendChild(title);
 
   const row = document.createElement("div");
@@ -1998,7 +2380,7 @@ function appendFollowupChips(followups) {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.className = "followup-chip-btn";
-    btn.innerHTML = `<span>🔍</span> ${escapeHtml(text)}`;
+    btn.innerHTML = `<span>[⌖]</span> ${escapeHtml(text)}`;
     btn.onclick = () => {
       const q = typeof item === "string" ? item : (item.target ? `Investigate @${item.target}` : text);
       const targetInput = Dom.textarea || document.getElementById("composer-textarea");
@@ -2036,8 +2418,8 @@ function appendMediaForensicsCard(data) {
   if (exif.gps && exif.gps.latitude && exif.gps.longitude) {
     gpsHtml = `
       <div class="exif-gps-row" style="margin-top:0.4rem;padding:0.4rem;background:rgba(0,255,102,0.06);border:1px solid rgba(0,255,102,0.25);border-radius:4px">
-        <span>📍 <b>Embedded GPS:</b> ${escapeHtml(String(exif.gps.latitude))}, ${escapeHtml(String(exif.gps.longitude))}</span>
-        <a href="${escapeHtml(exif.gps.maps_url)}" target="_blank" rel="noopener noreferrer" class="btn-gps-map" style="margin-left:0.5rem;color:var(--cyan);font-weight:700">[ 🗺️ Open in Google Maps ]</a>
+        <span><b>[GPS COORDS]:</b> ${escapeHtml(String(exif.gps.latitude))}, ${escapeHtml(String(exif.gps.longitude))}</span>
+        <a href="${escapeHtml(exif.gps.maps_url)}" target="_blank" rel="noopener noreferrer" class="btn-gps-map" style="margin-left:0.5rem;color:var(--cyan);font-weight:700">[ [MAP] Open in Google Maps ]</a>
       </div>
     `;
   }
@@ -2065,7 +2447,7 @@ function appendMediaForensicsCard(data) {
     }).join(" ");
     ocrHtml = `
       <div class="forensics-sub-block" style="margin-top:0.6rem">
-        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--cyan);font-weight:700">📝 TRANSCRIBED VISIBLE OCR TEXT:</div>
+        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--cyan);font-weight:700">[OCR] TRANSCRIBED VISIBLE TEXT:</div>
         <div class="ocr-chips-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.3rem">${ocrChips}</div>
       </div>
     `;
@@ -2075,7 +2457,7 @@ function appendMediaForensicsCard(data) {
   if (vision.landmarks && vision.landmarks.length > 0) {
     landmarksHtml = `
       <div class="forensics-sub-block" style="margin-top:0.6rem">
-        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--emerald);font-weight:700">🏛️ RECOGNIZED LANDMARKS / GEOGRAPHY:</div>
+        <div class="forensics-sub-label" style="font-size:0.72rem;color:var(--emerald);font-weight:700">[LANDMARK] RECOGNIZED SITES / GEOGRAPHY:</div>
         <div class="landmarks-list" style="font-size:0.8rem;color:#f0fdf4;margin-top:0.2rem">${escapeHtml(vision.landmarks.join(" • "))}</div>
       </div>
     `;
@@ -2085,18 +2467,18 @@ function appendMediaForensicsCard(data) {
   let profilesHtml = "";
   if (matchedProfiles.length > 0) {
     const pBadges = matchedProfiles.map(p => {
-      let icon = "🌐";
+      let icon = "[WEB]";
       const pLow = (p.platform || "").toLowerCase();
-      if (pLow.includes("pinterest")) icon = "📌";
-      else if (pLow.includes("threads")) icon = "🧵";
-      else if (pLow.includes("telegram")) icon = "✈️";
-      else if (pLow.includes("github")) icon = "🐙";
-      else if (pLow.includes("reddit")) icon = "🤖";
+      if (pLow.includes("pinterest")) icon = "[PIN]";
+      else if (pLow.includes("threads")) icon = "[THR]";
+      else if (pLow.includes("telegram")) icon = "[TG]";
+      else if (pLow.includes("github")) icon = "[GH]";
+      else if (pLow.includes("reddit")) icon = "[RD]";
       else if (pLow.includes("youtube")) icon = "▶️";
-      else if (pLow.includes("linktree")) icon = "🌳";
-      else if (pLow.includes("linkedin")) icon = "💼";
-      else if (pLow.includes("twitter")) icon = "🐦";
-      else if (pLow.includes("facebook")) icon = "📘";
+      else if (pLow.includes("linktree")) icon = "[LT]";
+      else if (pLow.includes("linkedin")) icon = "[IN]";
+      else if (pLow.includes("twitter")) icon = "[X]";
+      else if (pLow.includes("facebook")) icon = "[FB]";
 
       return `
         <a href="${escapeHtml(p.url)}" target="_blank" rel="noopener noreferrer" class="matched-profile-badge" title="Open verified ${escapeHtml(p.platform)} profile">
@@ -2110,7 +2492,7 @@ function appendMediaForensicsCard(data) {
     profilesHtml = `
       <div class="forensics-sub-block" style="margin-top:0.7rem;padding:0.6rem;background:rgba(56,189,248,0.06);border:1px solid rgba(56,189,248,0.25);border-radius:4px">
         <div style="font-size:0.72rem;color:var(--cyan);font-weight:800;display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
-          <span>🌐 DISCOVERED ACTIVE PROFILES (CROSS-PLATFORM):</span>
+          <span>[DISCOVERED ACTIVE PROFILES // CROSS-PLATFORM]:</span>
           <span class="hud-badge" style="background:rgba(56,189,248,0.15);color:#38bdf8;padding:1px 5px;font-size:0.62rem">${matchedProfiles.length} verified</span>
         </div>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pBadges}</div>
@@ -2136,7 +2518,7 @@ function appendMediaForensicsCard(data) {
     matchesHtml = `
       <div class="forensics-sub-block" style="margin-top:0.7rem;padding:0.6rem;background:rgba(16,185,129,0.05);border:1px solid rgba(16,185,129,0.25);border-radius:4px">
         <div style="font-size:0.72rem;color:#10b981;font-weight:800;display:flex;align-items:center;justify-content:space-between;margin-bottom:0.4rem">
-          <span>🔷 BING VISUAL SEARCH — WEB COPIES & DOMAINS:</span>
+          <span>[BING VISUAL SEARCH — WEB COPIES & SITES]:</span>
           <span class="hud-badge" style="background:rgba(16,185,129,0.15);color:#10b981;padding:1px 5px;font-size:0.62rem">${reverseMatches.length} web matches</span>
         </div>
         <div style="display:flex;flex-direction:column;gap:0.25rem">${mRows}</div>
@@ -2149,7 +2531,7 @@ function appendMediaForensicsCard(data) {
   card.innerHTML = `
     <div class="media-forensics-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,255,102,0.2);padding-bottom:0.5rem;margin-bottom:0.75rem">
       <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">📷</span>
+        <span class="tactical-tag">[MEDIA]</span>
         <span style="color:#00ff66;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">VISUAL FORENSICS & REVERSE SEARCH</span>
       </div>
       <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,255,102,0.12);border:1px solid rgba(0,255,102,0.3);color:#00ff66;border-radius:3px">VERIFIED ASSET</span>
@@ -2164,16 +2546,16 @@ function appendMediaForensicsCard(data) {
         <div class="forensics-box-title" style="color:var(--cyan)">1-CLICK REVERSE SEARCH</div>
         <div class="reverse-search-btn-group" style="display:flex;flex-direction:column;gap:0.35rem;margin-top:0.4rem">
           <a href="${escapeHtml(rev.google_lens || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn google" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(66,133,244,0.12);color:#60a5fa;border:1px solid rgba(66,133,244,0.4);text-decoration:none;font-weight:600">
-            🔍 Google Lens
+            [LENS] Google Lens
           </a>
           <a href="${escapeHtml(rev.yandex_images || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn yandex" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(255,0,0,0.12);color:#f87171;border:1px solid rgba(255,0,0,0.4);text-decoration:none;font-weight:600">
-            🇷🇺 Yandex Visual
+            [YANDEX] Yandex Visual
           </a>
           <a href="${escapeHtml(rev.bing_visual || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn bing" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(0,164,239,0.12);color:#38bdf8;border:1px solid rgba(0,164,239,0.4);text-decoration:none;font-weight:600">
-            🔷 Bing Visual
+            [BING] Bing Visual
           </a>
           <a href="${escapeHtml(rev.tineye || '#')}" target="_blank" rel="noopener noreferrer" class="rev-btn tineye" style="font-size:0.72rem;padding:3px 8px;border-radius:3px;background:rgba(168,85,247,0.12);color:#c084fc;border:1px solid rgba(168,85,247,0.4);text-decoration:none;font-weight:600">
-            🤖 TinEye
+            [TINEYE] TinEye
           </a>
         </div>
       </div>
@@ -2184,9 +2566,9 @@ function appendMediaForensicsCard(data) {
     ${ocrHtml}
     ${landmarksHtml}
 
-    <div class="forensics-summary-bar" style="margin-top:0.75rem;padding:0.5rem 0.75rem;background:rgba(0,255,102,0.05);border-left:3px solid var(--emerald);border-radius:3px;font-size:0.76rem;color:#e2e8f0;line-height:1.45">
-      <div style="font-size:0.7rem;color:#10b981;font-weight:800;margin-bottom:0.2rem">🤖 AUTONOMOUS MULTI-ENGINE REVERSE SEARCH DOSSIER:</div>
-      <span>${escapeHtml(summaryText)}</span>
+    <div class="forensics-summary-bar">
+      <div class="forensics-summary-title">[MULTI-ENGINE REVERSE SEARCH DOSSIER]:</div>
+      <span class="forensics-summary-text">${escapeHtml(summaryText)}</span>
     </div>
   `;
 
@@ -2198,6 +2580,16 @@ function appendMediaForensicsCard(data) {
 
 function appendSocialGraphCard(data) {
   if (!data) return;
+  const accounts = data.accounts || [];
+  const celebs = (data.celebrity_classification && data.celebrity_classification.celebrities) || [];
+  const brands = (data.celebrity_classification && data.celebrity_classification.brands) || [];
+  const count = data.count || accounts.length;
+  const action = data.action || "followings";
+  const totalCount = data.total_count || (action === "followings" ? data.total_following : data.total_followers);
+
+  const isEmpty = (accounts.length === 0 && celebs.length === 0 && brands.length === 0);
+  if (isEmpty && !count && !totalCount) return;
+
   const row = document.createElement("div");
   row.className = "message-row ai";
 
@@ -2209,25 +2601,44 @@ function appendSocialGraphCard(data) {
   card.className = "social-graph-card";
 
   const uname = data.username || "target";
-  const action = data.action || "followings";
   const label = action === "followings" ? "Following Network" : "Followers Network";
-  const count = data.count || (data.accounts ? data.accounts.length : 0);
-  const totalCount = data.total_count || (action === "followings" ? data.total_following : data.total_followers);
   const countLabel = (totalCount && totalCount > count)
-    ? `${Number(count).toLocaleString()} analyzed of ${Number(totalCount).toLocaleString()} accounts`
+    ? `${Number(count).toLocaleString()} mapped of ${Number(totalCount).toLocaleString()}`
     : `${Number(count).toLocaleString()} accounts`;
-  const celebs = (data.celebrity_classification && data.celebrity_classification.celebrities) || [];
-  const brands = (data.celebrity_classification && data.celebrity_classification.brands) || [];
+
+  // Meta Boundary Alert when accounts list couldn't be paginated anonymously
+  let boundaryHtml = "";
+  if (isEmpty) {
+    boundaryHtml = `
+      <div class="social-boundary-card">
+        <div class="social-boundary-header">
+          <span class="social-boundary-icon">[LOCKED]</span>
+          <div>
+            <div class="social-boundary-title">Instagram Session Authentication Required</div>
+            <div class="social-boundary-subtitle">Target <b>@${escapeHtml(uname)}</b> has <b>${countLabel}</b>. Meta restricts anonymous following pagination.</div>
+          </div>
+        </div>
+        <div class="social-boundary-actions">
+          <button type="button" class="btn-boundary-action primary" onclick="openInstagramSessionModal()">
+            [AUTH] Connect Instagram Session (Reveal All)
+          </button>
+          <button type="button" class="btn-boundary-action secondary" onclick="if(Dom.input){Dom.input.value='following: @${escapeHtml(uname)} ';Dom.input.focus();}">
+            [IMPORT] Paste Known Handles
+          </button>
+        </div>
+      </div>
+    `;
+  }
 
   let celebsHtml = "";
   if (celebs.length > 0) {
     const celebPills = celebs.map(c => {
-      const fc = c.follower_count ? ` <span style="opacity:0.75;font-size:0.7rem">(${Number(c.follower_count).toLocaleString()} flw)</span>` : "";
-      return `<button type="button" class="celebrity-pill" onclick="if(Dom.input){Dom.input.value='Investigate celebrity account @${escapeHtml(c.username)}';sendMessage();}">${escapeHtml(c.label)} <b>@${escapeHtml(c.username)}</b>${fc}</button>`;
+      const fc = c.follower_count ? ` <span class="celeb-pill-followers">(${Number(c.follower_count).toLocaleString()} flw)</span>` : "";
+      return `<button type="button" class="celebrity-pill" onclick="if(Dom.input){Dom.input.value='Deep scan celebrity @${escapeHtml(c.username)}';sendMessage();}">${escapeHtml(c.label || '[VIP]')} <b>@${escapeHtml(c.username)}</b>${fc}</button>`;
     }).join(" ");
     celebsHtml = `
       <div class="social-sub-block" style="margin-top:0.75rem">
-        <div class="social-sub-label" style="font-size:0.74rem;color:#f59e0b;font-weight:700">🌟 NOTABLE CELEBRITY CONNECTIONS (${celebs.length}):</div>
+        <div class="social-sub-label">[VERIFIED & PROMINENT ACCOUNTS] (${celebs.length}):</div>
         <div class="celeb-pills-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.4rem">${celebPills}</div>
       </div>
     `;
@@ -2236,35 +2647,238 @@ function appendSocialGraphCard(data) {
   let brandsHtml = "";
   if (brands.length > 0) {
     const brandPills = brands.map(b => {
-      return `<button type="button" class="brand-pill" onclick="if(Dom.input){Dom.input.value='Investigate brand @${escapeHtml(b.username)}';sendMessage();}">🏢 @${escapeHtml(b.username)}</button>`;
+      return `<button type="button" class="brand-pill" onclick="if(Dom.input){Dom.input.value='Inspect brand @${escapeHtml(b.username)}';sendMessage();}">[ENTITY] @${escapeHtml(b.username)}</button>`;
     }).join(" ");
     brandsHtml = `
       <div class="social-sub-block" style="margin-top:0.6rem">
-        <div class="social-sub-label" style="font-size:0.74rem;color:#38bdf8;font-weight:700">🏢 BRANDS & ORGANISATIONS:</div>
+        <div class="social-sub-label brand">[AFFILIATED BRANDS & ORGANISATIONS]:</div>
         <div class="brand-pills-row" style="display:flex;flex-wrap:wrap;gap:0.4rem;margin-top:0.3rem">${brandPills}</div>
       </div>
     `;
   }
 
-  card.innerHTML = `
-    <div class="social-graph-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,217,255,0.25);padding-bottom:0.5rem;margin-bottom:0.75rem">
-      <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">🌐</span>
-        <span style="color:#00d9ff;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">INSTAGRAM SOCIAL GRAPH</span>
-        <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.3);color:#00d9ff;border-radius:3px">${escapeHtml(label.toUpperCase())}</span>
+  // Render authentic accounts list
+  let accountsListHtml = "";
+  if (accounts.length > 0) {
+    const chips = accounts.map((a, idx) => {
+      const u = a.username || a.handle || "";
+      const fn = a.full_name ? `<span class="chip-fullname">${escapeHtml(a.full_name)}</span>` : "";
+      const vBadge = a.is_verified ? `<span class="chip-badge verified" title="Verified">[OK]</span>` : "";
+      const pBadge = a.is_private ? `<span class="chip-badge private" title="Private">[LOCKED]</span>` : "";
+      const hideClass = idx >= 36 ? " ig-chip-overflow" : "";
+      return `<div class="ig-social-chip${hideClass}" data-uname="${escapeHtml(u.toLowerCase())}" data-name="${escapeHtml((a.full_name || '').toLowerCase())}" onclick="if(Dom.input){Dom.input.value='Deep scan Instagram account @${escapeHtml(u)}';sendMessage();}" title="Click to investigate @${escapeHtml(u)}"><span class="chip-handle">@${escapeHtml(u)}</span>${fn}${vBadge}${pBadge}</div>`;
+    }).join("");
+
+    const overflowBtn = accounts.length > 36
+      ? `<button type="button" class="btn-toggle-chips" onclick="toggleSocialChipsOverflow(this)">Show all ${accounts.length} accounts (${accounts.length - 36} more)</button>`
+      : "";
+
+    accountsListHtml = `
+      <div class="social-accounts-section" style="margin-top:0.85rem">
+        <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.45rem">
+          <div class="social-section-title">AUTHENTIC ACCOUNTS MATRIX (${accounts.length}):</div>
+          <input type="text" class="social-filter-input" placeholder="Filter handles or names…" oninput="filterSocialGraphChips(this)" autocomplete="off">
+        </div>
+        <div class="social-chips-grid">
+          ${chips}
+        </div>
+        ${overflowBtn}
       </div>
-      <span style="color:var(--text-muted);font-size:0.75rem">Target: <b>@${escapeHtml(uname)}</b> | ${countLabel}</span>
+    `;
+  }
+
+  // Render authentic followers if present
+  let followersListHtml = "";
+  const followers = data.followers || [];
+  if (followers.length > 0) {
+    const fChips = followers.map(f => {
+      const u = f.username || f.handle || "";
+      const fn = f.full_name ? `<span class="chip-fullname">${escapeHtml(f.full_name)}</span>` : "";
+      const vBadge = f.is_verified ? `<span class="chip-badge verified" title="Verified">[OK]</span>` : "";
+      return `<div class="ig-social-chip" onclick="if(Dom.input){Dom.input.value='Deep scan Instagram account @${escapeHtml(u)}';sendMessage();}" title="Follower @${escapeHtml(u)}"><span class="chip-handle">@${escapeHtml(u)}</span>${fn}${vBadge}</div>`;
+    }).join("");
+    followersListHtml = `
+      <div class="social-followers-section" style="margin-top:0.75rem">
+        <div class="social-section-title" style="margin-bottom:0.4rem">IDENTIFIED FOLLOWERS (${followers.length}):</div>
+        <div class="social-chips-grid">${fChips}</div>
+      </div>
+    `;
+  }
+
+  const hintHtml = isEmpty ? "" : `
+    <div class="social-pivot-hint">
+      <b>[PIVOT]</b> Click any account handle to launch an immediate deep cross-correlation probe.
     </div>
+  `;
+
+  card.innerHTML = `
+    <div class="social-graph-header">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span class="tactical-tag">[NETWORK]</span>
+        <span class="social-graph-heading">INSTAGRAM SOCIAL GRAPH</span>
+        <span class="social-hud-badge">${escapeHtml(label.toUpperCase())}</span>
+      </div>
+      <span class="social-target-meta">Target: <b class="social-target-handle">@${escapeHtml(uname)}</b> | <span class="social-target-count">${countLabel}</span></span>
+    </div>
+    ${boundaryHtml}
     ${celebsHtml}
     ${brandsHtml}
-    <div style="margin-top:0.65rem;font-size:0.72rem;color:var(--text-muted)">
-      💡 Click any handle to pivot and launch an instant deep scan on that account.
+    ${accountsListHtml}
+    ${followersListHtml}
+    ${hintHtml}
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+
+  // GSAP 3 staggered animation
+  if (window.gsap) {
+    gsap.from(card, { y: 14, autoAlpha: 0, duration: 0.24, ease: "power2.out" });
+    const chipsList = card.querySelectorAll(".ig-social-chip:not(.ig-chip-overflow)");
+    if (chipsList.length > 0) {
+      gsap.from(chipsList, { scale: 0.94, autoAlpha: 0, stagger: 0.015, duration: 0.2, ease: "power2.out" });
+    }
+  }
+
+  scrollBottom();
+}
+
+function toggleSocialChipsOverflow(btn) {
+  const parent = btn.closest(".social-accounts-section");
+  if (!parent) return;
+  const isExpanded = parent.classList.toggle("is-expanded");
+  btn.textContent = isExpanded ? "Show fewer accounts" : `Show all (${parent.querySelectorAll('.ig-social-chip').length} accounts)`;
+}
+
+function filterSocialGraphChips(input) {
+  const q = (input.value || "").trim().toLowerCase();
+  const parent = input.closest(".social-accounts-section");
+  if (!parent) return;
+  const chips = parent.querySelectorAll(".ig-social-chip");
+  chips.forEach(c => {
+    const u = c.getAttribute("data-uname") || "";
+    const n = c.getAttribute("data-name") || "";
+    if (!q || u.includes(q) || n.includes(q)) {
+      c.style.display = "";
+    } else {
+      c.style.display = "none";
+    }
+  });
+}
+
+function appendClosestFriendsCard(friends) {
+  if (!Array.isArray(friends) || friends.length === 0) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "AR";
+
+  const card = document.createElement("div");
+  card.className = "closest-friends-card";
+
+  const cardsHtml = friends.map((f, idx) => {
+    const u = f.username || "";
+    const score = f.affinity_score || 0;
+    const reasons = (f.reasons || []).map(r => `<span class="friend-reason-tag">${escapeHtml(r)}</span>`).join(" ");
+    const medal = idx === 0 ? "[RANK 1]" : idx === 1 ? "[RANK 2]" : idx === 2 ? "[RANK 3]" : `#${idx + 1}`;
+    return `
+      <div class="closest-friend-item" onclick="if(Dom.input){Dom.input.value='Deep scan Instagram account @${escapeHtml(u)}';sendMessage();}" title="Click to investigate companion @${escapeHtml(u)}">
+        <div class="friend-rank-badge">${medal}</div>
+        <div class="friend-info">
+          <div class="friend-handle">@${escapeHtml(u)} <span class="friend-score">Score: ${score}</span></div>
+          <div class="friend-reasons">${reasons}</div>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span class="tactical-tag">[GRAPH]</span>
+        <span style="color:var(--text-primary);font-weight:700;font-size:0.84rem;letter-spacing:0.06em;font-family:var(--font-mono)">CLOSEST FRIENDS & INNER CIRCLE</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-secondary);border-radius:3px">${friends.length} COMPANIONS IDENTIFIED</span>
+    </div>
+    <div class="closest-friends-grid">
+      ${cardsHtml}
+    </div>
+    <div style="margin-top:0.5rem;font-size:0.72rem;color:var(--text-muted)">
+      [METRIC] Multi-signal affinity scoring across mutual follows, candid tagged photos, and outbound comments.
     </div>
   `;
 
   row.appendChild(avatar);
   row.appendChild(card);
   Dom.stream.appendChild(row);
+
+  if (window.gsap) {
+    gsap.from(card, { y: 14, autoAlpha: 0, duration: 0.24, ease: "power2.out" });
+  }
+  scrollBottom();
+}
+
+function appendChronoRhythmCard(rhythm) {
+  if (!rhythm || !rhythm.total_posts_analyzed) return;
+  const row = document.createElement("div");
+  row.className = "message-row ai";
+
+  const avatar = document.createElement("div");
+  avatar.className = "message-avatar ai-avatar";
+  avatar.textContent = "AR";
+
+  const card = document.createElement("div");
+  card.className = "chrono-rhythm-card";
+
+  const buckets = rhythm.buckets || {};
+  const peak = rhythm.peak_active_window || "Unknown";
+  const total = rhythm.total_posts_analyzed || 0;
+
+  function renderBar(label, count, pct) {
+    return `
+      <div class="rhythm-bar-row">
+        <div class="rhythm-bar-label">${label}</div>
+        <div class="rhythm-bar-track">
+          <div class="rhythm-bar-fill" style="width:${pct}%"></div>
+        </div>
+        <div class="rhythm-bar-val">${count} (${pct}%)</div>
+      </div>
+    `;
+  }
+
+  const bHtml = [
+    renderBar("[06:00-12:00] Morning (06:00 - 12:00 IST)", buckets.morning?.count || 0, buckets.morning?.percentage || 0),
+    renderBar("[12:00-17:00] Afternoon (12:00 - 17:00 IST)", buckets.afternoon?.count || 0, buckets.afternoon?.percentage || 0),
+    renderBar("[17:00-22:00] Evening (17:00 - 22:00 IST)", buckets.evening?.count || 0, buckets.evening?.percentage || 0),
+    renderBar("[22:00-06:00] Night (22:00 - 06:00 IST)", buckets.late_night?.count || 0, buckets.late_night?.percentage || 0),
+  ].join("");
+
+  card.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border);padding-bottom:0.5rem;margin-bottom:0.65rem">
+      <div style="display:flex;align-items:center;gap:0.5rem">
+        <span style="font-size:1.1rem">⏳</span>
+        <span style="color:var(--text-primary);font-weight:700;font-size:0.84rem;letter-spacing:0.06em;font-family:var(--font-mono)">CHRONO-RHYTHM ACTIVITY RADAR</span>
+      </div>
+      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:var(--bg-elevated);border:1px solid var(--border);color:var(--text-secondary);border-radius:3px">PEAK: ${escapeHtml(peak.toUpperCase())}</span>
+    </div>
+    <div class="rhythm-bars-container">
+      ${bHtml}
+    </div>
+    <div style="margin-top:0.5rem;font-size:0.72rem;color:var(--text-muted)">
+      [TIME] Analyzed from ${total} timestamped posts & stories normalized to Indian Standard Time (IST).
+    </div>
+  `;
+
+  row.appendChild(avatar);
+  row.appendChild(card);
+  Dom.stream.appendChild(row);
+
+  if (window.gsap) {
+    gsap.from(card, { y: 14, autoAlpha: 0, duration: 0.24, ease: "power2.out" });
+  }
   scrollBottom();
 }
 
@@ -2293,7 +2907,7 @@ function appendInterestCard(data) {
     }).join(" ");
     interestPillsHtml = `
       <div style="margin-top:0.6rem">
-        <div style="font-size:0.72rem;color:#00ff66;font-weight:700;margin-bottom:0.35rem">🎯 DETECTED INTEREST CLUSTERS:</div>
+        <div class="interest-section-title">[TARGET] DETECTED INTEREST CLUSTERS:</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
       </div>
     `;
@@ -2302,20 +2916,20 @@ function appendInterestCard(data) {
   let summaryHtml = "";
   if (aiSummary) {
     summaryHtml = `
-      <div style="margin-top:0.75rem;padding:0.5rem 0.75rem;background:rgba(16,185,129,0.06);border-left:3px solid #10b981;border-radius:3px">
-        <div style="font-size:0.72rem;color:#10b981;font-weight:700;margin-bottom:0.25rem">🤖 AI PERSONA SYNTHESIS:</div>
-        <div style="font-size:0.8rem;color:#e2e8f0;line-height:1.45">${escapeHtml(aiSummary)}</div>
+      <div class="interest-summary-box">
+        <div class="interest-summary-title">[ARGUS PERSONA SYNTHESIS]:</div>
+        <div class="interest-summary-text">${escapeHtml(aiSummary)}</div>
       </div>
     `;
   }
 
   card.innerHTML = `
-    <div class="interest-header" style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(16,185,129,0.25);padding-bottom:0.5rem;margin-bottom:0.65rem">
+    <div class="interest-header">
       <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">🧠</span>
-        <span style="color:#10b981;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">PERSONA & INTEREST INTELLIGENCE</span>
+        <span class="tactical-tag">[ANALYTICS]</span>
+        <span class="interest-heading">PERSONA & INTEREST INTELLIGENCE</span>
       </div>
-      <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(16,185,129,0.12);border:1px solid rgba(16,185,129,0.3);color:#10b981;border-radius:3px">CONFIDENCE: ${escapeHtml(conf)}</span>
+      <span class="interest-confidence-badge">CONFIDENCE: ${escapeHtml(conf)}</span>
     </div>
     ${interestPillsHtml}
     ${summaryHtml}
@@ -2349,10 +2963,10 @@ function appendEngagementCard(data) {
 
   let eventsHtml = "";
   if (events.length > 0) {
-    const pills = events.map(e => `<span class="tagged-event-pill">🏷️ ${escapeHtml(e)}</span>`).join(" ");
+    const pills = events.map(e => `<span class="tagged-event-pill">[TAGGED] ${escapeHtml(e)}</span>`).join(" ");
     eventsHtml = `
       <div style="margin-top:0.6rem">
-        <div style="font-size:0.72rem;color:#c084fc;font-weight:700;margin-bottom:0.35rem">🏷️ TAGGED EVENTS & CONTEXT:</div>
+        <div style="font-size:0.72rem;color:#c084fc;font-weight:700;margin-bottom:0.35rem">[TAGGED] TAGGED EVENTS & CONTEXT:</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
       </div>
     `;
@@ -2360,10 +2974,10 @@ function appendEngagementCard(data) {
 
   let collabsHtml = "";
   if (collabs.length > 0) {
-    const pills = collabs.map(c => `<button type="button" class="collaborator-pill" onclick="if(Dom.input){Dom.input.value='Deep scan handle @${escapeHtml(c)}';sendMessage();}">👥 @${escapeHtml(c)}</button>`).join(" ");
+    const pills = collabs.map(c => `<button type="button" class="collaborator-pill" onclick="if(Dom.input){Dom.input.value='Deep scan handle @${escapeHtml(c)}';sendMessage();}">[NETWORK] @${escapeHtml(c)}</button>`).join(" ");
     collabsHtml = `
       <div style="margin-top:0.6rem">
-        <div style="font-size:0.72rem;color:#00d9ff;font-weight:700;margin-bottom:0.35rem">🤝 FREQUENT TAGGERS & COLLABORATORS:</div>
+        <div style="font-size:0.72rem;color:#00d9ff;font-weight:700;margin-bottom:0.35rem">[COLLABORATORS] FREQUENT TAGGERS & NETWORK:</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
       </div>
     `;
@@ -2371,10 +2985,10 @@ function appendEngagementCard(data) {
 
   let commentersHtml = "";
   if (commenters.length > 0) {
-    const pills = commenters.map(u => `<button type="button" class="commenter-bubble" onclick="if(Dom.input){Dom.input.value='Investigate commenter @${escapeHtml(u)}';sendMessage();}">💬 @${escapeHtml(u)}</button>`).join(" ");
+    const pills = commenters.map(u => `<button type="button" class="commenter-bubble" onclick="if(Dom.input){Dom.input.value='Investigate commenter @${escapeHtml(u)}';sendMessage();}">@${escapeHtml(u)}</button>`).join(" ");
     commentersHtml = `
       <div style="margin-top:0.6rem">
-        <div style="font-size:0.72rem;color:#10b981;font-weight:700;margin-bottom:0.35rem">💬 INNER CIRCLE / TOP COMMENTERS:</div>
+        <div style="font-size:0.72rem;color:#10b981;font-weight:700;margin-bottom:0.35rem">[INNER CIRCLE] TOP COMMENTERS & ENGAGEMENT:</div>
         <div style="display:flex;flex-wrap:wrap;gap:0.4rem">${pills}</div>
       </div>
     `;
@@ -2411,7 +3025,7 @@ function appendEngagementCard(data) {
       const dateStr = tp.taken_at_utc || "Recent";
       const locName = (tp.location && tp.location.name) || tp.location || "";
       const mapsUrl = tp.location && tp.location.maps_url;
-      const locTag = locName ? `<a href="${escapeHtml(mapsUrl || '#')}" target="_blank" rel="noopener noreferrer" class="tagged-candid-loc">📍 ${escapeHtml(locName)}</a>` : "";
+      const locTag = locName ? `<a href="${escapeHtml(mapsUrl || '#')}" target="_blank" rel="noopener noreferrer" class="tagged-candid-loc">[GEO] ${escapeHtml(locName)}</a>` : "";
 
       const capText = tp.caption ? `<div class="tagged-candid-caption">"${escapeHtml(tp.caption)}"</div>` : "";
 
@@ -2420,24 +3034,24 @@ function appendEngagementCard(data) {
         return un && un !== uname.toLowerCase();
       }).map(u => {
         const uName = u.username || u;
-        return `<a href="https://www.instagram.com/${escapeHtml(uName)}/" target="_blank" rel="noopener noreferrer" class="tagged-candid-cotag-pill">👥 @${escapeHtml(uName)}</a>`;
+        return `<a href="https://www.instagram.com/${escapeHtml(uName)}/" target="_blank" rel="noopener noreferrer" class="tagged-candid-cotag-pill">[NETWORK] @${escapeHtml(uName)}</a>`;
       }).join(" ");
       const coTagsRow = coTags ? `<div class="tagged-candid-cotags"><span>Co-Tagged:</span> ${coTags}</div>` : "";
 
       const vis = tp.vision || {};
       let visionHtml = "";
       if (vis.scene_brief && vis.scene_brief !== "No direct media preview available.") {
-        visionHtml += `<div class="tagged-candid-vision-brief">🤖 <em>${escapeHtml(vis.scene_brief)}</em></div>`;
+        visionHtml += `<div class="tagged-candid-vision-brief">[SCENE] <em>${escapeHtml(vis.scene_brief)}</em></div>`;
       }
       if (vis.setting && vis.setting !== "Unknown" && vis.setting !== "Instagram Post / Story") {
-        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#38bdf8">🏛️ <strong>Setting:</strong> ${escapeHtml(vis.setting)}</div>`;
+        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#38bdf8"><strong>[SETTING]:</strong> ${escapeHtml(vis.setting)}</div>`;
       }
       if (vis.ocr_text && vis.ocr_text.length > 0) {
-        const ocrPills = vis.ocr_text.slice(0, 4).map(t => `<span class="tagged-ocr-pill">🔤 ${escapeHtml(t)}</span>`).join(" ");
+        const ocrPills = vis.ocr_text.slice(0, 4).map(t => `<span class="tagged-ocr-pill">[OCR] ${escapeHtml(t)}</span>`).join(" ");
         visionHtml += `<div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:4px">${ocrPills}</div>`;
       }
       if (vis.attire_and_style && vis.attire_and_style !== "Casual attire") {
-        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#f472b6">👔 <strong>Attire:</strong> ${escapeHtml(vis.attire_and_style)}</div>`;
+        visionHtml += `<div class="tagged-candid-sub-meta" style="color:#f472b6"><strong>[ATTIRE]:</strong> ${escapeHtml(vis.attire_and_style)}</div>`;
       }
 
       const rev = tp.reverse_search || {};
@@ -2448,17 +3062,17 @@ function appendEngagementCard(data) {
 
       const imgTag = imgUrl
         ? `<div class="tagged-candid-thumb-wrap" onclick="openImageLightbox('${escapeHtml(imgUrl)}', '${escapeHtml(cardTitle)}', '${escapeHtml(cardSub)}', '${escapeHtml(postUrl)}', ${escapeHtml(JSON.stringify(rev))})" title="Click to view full photo">
-             <img src="${escapeHtml(imgUrl)}" class="tagged-candid-thumb-img" alt="Candid photo" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.innerHTML='<span style=\\'font-size:1.8rem\\'>📸</span>'">
-             <span class="tagged-candid-zoom-badge">🔍 Zoom</span>
+             <img src="${escapeHtml(imgUrl)}" class="tagged-candid-thumb-img" alt="Candid photo" loading="lazy" referrerpolicy="no-referrer" onerror="this.parentElement.innerHTML='<span class=\\'tactical-tag\\'>[MEDIA]</span>'">
+             <span class="tagged-candid-zoom-badge">[ZOOM]</span>
            </div>`
-        : `<span style="font-size:1.8rem">📸</span>`;
+        : `<span class="tactical-tag">[MEDIA]</span>`;
 
       let revBar = `
         <div style="display:flex;flex-wrap:wrap;gap:4px;margin-top:0.4rem">
-          ${postUrl ? `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px;background:rgba(255,255,255,0.08);color:#f8fafc">🔗 View Post</a>` : ''}
-          ${rev.google_lens && rev.google_lens !== '#' ? `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px">🔍 Google Lens</a>` : ''}
-          ${rev.yandex_images && rev.yandex_images !== '#' ? `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.64rem;padding:3px 8px">🇷🇺 Yandex</a>` : ''}
-          ${rev.bing_visual && rev.bing_visual !== '#' ? `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.64rem;padding:3px 8px">🔷 Bing</a>` : ''}
+          ${postUrl ? `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px;background:rgba(255,255,255,0.08);color:#f8fafc">[VIEW POST]</a>` : ''}
+          ${rev.google_lens && rev.google_lens !== '#' ? `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.64rem;padding:3px 8px">[LENS] Google Lens</a>` : ''}
+          ${rev.yandex_images && rev.yandex_images !== '#' ? `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.64rem;padding:3px 8px">[YDX] Yandex</a>` : ''}
+          ${rev.bing_visual && rev.bing_visual !== '#' ? `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.64rem;padding:3px 8px">[BING] Bing</a>` : ''}
         </div>
       `;
 
@@ -2468,7 +3082,7 @@ function appendEngagementCard(data) {
           <div class="tagged-candid-content">
             <div class="tagged-candid-author-bar">
               <span style="font-size:0.75rem;font-weight:700">Uploaded by <a href="${authUrl}" target="_blank" rel="noopener noreferrer" class="tagged-candid-author">@${escapeHtml(auth)}</a></span>
-              <span class="tagged-candid-date">🕒 ${escapeHtml(dateStr)}</span>
+              <span class="tagged-candid-date">[TIME] ${escapeHtml(dateStr)}</span>
             </div>
             ${locTag}
             ${capText}
@@ -2482,7 +3096,7 @@ function appendEngagementCard(data) {
 
     candidsHtml = `
       <div class="tagged-candids-section">
-        <div style="font-size:0.75rem;color:#c084fc;font-weight:700;margin-bottom:0.4rem">📸 AUTHENTIC TAGGED CANDIDS & PHOTOS LEDGER (${taggedPosts.length} detected):</div>
+        <div style="font-size:0.75rem;color:#c084fc;font-weight:700;margin-bottom:0.4rem">[MEDIA] AUTHENTIC TAGGED CANDIDS & PHOTOS LEDGER (${taggedPosts.length} detected):</div>
         <div class="tagged-candids-grid">${cards}</div>
       </div>
     `;
@@ -2495,14 +3109,14 @@ function appendEngagementCard(data) {
     const cBubbles = minedComments.slice(0, 15).map(c => {
       const isTarget = c.is_target;
       const bubbleClass = isTarget ? "target-authored" : "peer-mention";
-      const icon = isTarget ? "👤 Target Authored Comment:" : "💬 Peer Mention / Banter:";
+      const icon = isTarget ? "[USER] Target Authored Comment:" : "[COMMENT] Peer Mention / Engagement:";
       const targetLabel = isTarget
         ? `<strong style="color:#38bdf8">@${escapeHtml(c.author)}</strong> on <a href="https://www.instagram.com/${escapeHtml(c.post_author)}/" target="_blank" rel="noopener noreferrer" style="color:#c084fc;font-weight:700">@${escapeHtml(c.post_author)}</a>'s post`
         : `<strong style="color:#c084fc">@${escapeHtml(c.author)}</strong> mentioned target on <a href="https://www.instagram.com/${escapeHtml(c.post_author)}/" target="_blank" rel="noopener noreferrer" style="color:#94a3b8">@${escapeHtml(c.post_author)}</a>'s post`;
 
-      const link = c.post_url ? `<a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-weight:600;font-size:0.65rem">[🔗 View Post]</a>` : "";
+      const link = c.post_url ? `<a href="${escapeHtml(c.post_url)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-weight:600;font-size:0.65rem">[[VIEW POST]]</a>` : "";
 
-      const postCap = c.post_caption ? `<div class="tagged-comment-post-caption">📝 "${escapeHtml(c.post_caption)}"</div>` : "";
+      const postCap = c.post_caption ? `<div class="tagged-comment-post-caption">[CAPTION] "${escapeHtml(c.post_caption)}"</div>` : "";
 
       let thumbHtml = "";
       if (c.post_image) {
@@ -2529,7 +3143,7 @@ function appendEngagementCard(data) {
               </div>
             </div>
             ${postCap}
-            <div class="tagged-comment-quote">💬 "${escapeHtml(c.text)}"</div>
+            <div class="tagged-comment-quote">[QUOTE] "${escapeHtml(c.text)}"</div>
           </div>
         </div>
       `;
@@ -2537,16 +3151,20 @@ function appendEngagementCard(data) {
 
     commentsHtml = `
       <div class="tagged-comments-section">
-        <div style="font-size:0.75rem;color:#34d399;font-weight:700;margin-bottom:0.4rem">💬 DISCOVERED TARGET COMMENTS & CONVERSATIONS (${minedComments.length} found):</div>
+        <div style="font-size:0.75rem;color:#34d399;font-weight:700;margin-bottom:0.4rem">[COMMENTS] DISCOVERED TARGET COMMENTS & CONVERSATIONS (${minedComments.length} found):</div>
         <div class="tagged-comments-list">${cBubbles}</div>
       </div>
     `;
   }
 
+  if (!statsHtml && !eventsHtml && !collabsHtml && !commentersHtml && !candidsHtml && !commentsHtml) {
+    return;
+  }
+
   card.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(168,85,247,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
       <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">🤝</span>
+        <span class="tactical-tag">[COLLAB]</span>
         <span style="color:#c084fc;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">INTERACTIVE ENGAGEMENT & TAGS</span>
       </div>
       <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(168,85,247,0.12);border:1px solid rgba(168,85,247,0.35);color:#c084fc;border-radius:3px">@${escapeHtml(uname)}</span>
@@ -2558,7 +3176,7 @@ function appendEngagementCard(data) {
     ${candidsHtml}
     ${commentsHtml}
     <div style="margin-top:0.7rem;font-size:0.72rem;color:var(--text-muted)">
-      💡 Click any collaborator, commenter handle, or candid to pivot and inspect deeper.
+      [NOTE] Click any collaborator, commenter handle, or candid to pivot and inspect deeper.
     </div>
   `;
 
@@ -2588,11 +3206,11 @@ function appendChronoTimelineCard(data) {
   let movementHtml = "";
   if (locHistory.length > 0) {
     const locRows = locHistory.map(loc => {
-      const mapBtn = loc.maps_url ? `<a href="${escapeHtml(loc.maps_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-weight:700;margin-left:auto">[ 🗺️ Maps ]</a>` : "";
+      const mapBtn = loc.maps_url ? `<a href="${escapeHtml(loc.maps_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);font-weight:700;margin-left:auto">[ [MAP] Maps ]</a>` : "";
       return `
         <div class="chrono-movement-item">
-          <span style="color:#38bdf8;font-weight:600">🕒 ${escapeHtml(loc.timestamp || 'N/A')}</span>
-          <span style="color:#10b981;font-weight:700">📍 ${escapeHtml(loc.location || 'Unknown')}</span>
+          <span style="color:#38bdf8;font-weight:600">[TIME] ${escapeHtml(loc.timestamp || 'N/A')}</span>
+          <span style="color:#10b981;font-weight:700">[GEO] ${escapeHtml(loc.location || 'Unknown')}</span>
           ${mapBtn}
         </div>
       `;
@@ -2600,7 +3218,7 @@ function appendChronoTimelineCard(data) {
 
     movementHtml = `
       <div class="chrono-movement-ledger">
-        <div style="font-size:0.72rem;color:var(--cyan);font-weight:700;margin-bottom:0.4rem">🗺️ CHRONOLOGICAL MOVEMENT LEDGER ('WHERE & WHEN'):</div>
+        <div style="font-size:0.72rem;color:var(--cyan);font-weight:700;margin-bottom:0.4rem">[CHRONO] CHRONOLOGICAL MOVEMENT LEDGER ('WHERE & WHEN'):</div>
         ${locRows}
       </div>
     `;
@@ -2611,16 +3229,16 @@ function appendChronoTimelineCard(data) {
     postsHtml = posts.map((p, idx) => {
       const rev = p.reverse_search || {};
       const locTag = p.location_name
-        ? `<a href="${escapeHtml(p.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="chrono-loc-badge">📍 ${escapeHtml(p.location_name)}</a>`
+        ? `<a href="${escapeHtml(p.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="chrono-loc-badge">[GEO] ${escapeHtml(p.location_name)}</a>`
         : "";
       const captionText = p.caption ? `<div class="chrono-caption">"${escapeHtml(p.caption)}"</div>` : "";
       const imgHtml = p.image_url
         ? `<img src="${escapeHtml(p.image_url)}" class="chrono-img-thumb" alt="Post photo" loading="lazy" onerror="this.style.display='none'">`
-        : `<div class="chrono-img-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:1.5rem">📷</div>`;
+        : `<div class="chrono-img-thumb" style="display:flex;align-items:center;justify-content:center;color:var(--text-muted);font-size:0.75rem">[IMG]</div>`;
 
       let postCompanions = "";
       if (p.tagged_users && p.tagged_users.length > 0) {
-        const cTags = p.tagged_users.map(u => `<a href="https://www.instagram.com/${escapeHtml(u)}/" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill" style="border-color:rgba(0,217,255,0.3);color:#7dd3fc;background:rgba(0,217,255,0.08)">👥 @${escapeHtml(u)}</a>`).join(" ");
+        const cTags = p.tagged_users.map(u => `<a href="https://www.instagram.com/${escapeHtml(u)}/" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill" style="border-color:rgba(0,217,255,0.3);color:#7dd3fc;background:rgba(0,217,255,0.08)">[NETWORK] @${escapeHtml(u)}</a>`).join(" ");
         postCompanions = `<div class="chrono-post-companions">${cTags}</div>`;
       }
 
@@ -2628,7 +3246,7 @@ function appendChronoTimelineCard(data) {
       if (p.vision) {
         const vb = p.vision.scene_brief || p.vision.visual_summary || "";
         if (vb) {
-          postVisionBrief = `<div class="chrono-post-vision-brief">🤖 <em>AI Scene Brief:</em> ${escapeHtml(vb)}</div>`;
+          postVisionBrief = `<div class="chrono-post-vision-brief">[SCENE RECON] <em>Analysis:</em> ${escapeHtml(vb)}</div>`;
         }
       }
 
@@ -2637,7 +3255,7 @@ function appendChronoTimelineCard(data) {
           <div class="chrono-post-header">
             <div style="display:flex;align-items:center;gap:0.4rem">
               <span class="hud-badge" style="background:rgba(0,217,255,0.15);color:var(--cyan);font-size:0.68rem;padding:2px 5px">#${idx + 1}</span>
-              <span class="chrono-time-badge">🕒 ${escapeHtml(p.taken_at_utc || 'Unknown Date')}</span>
+              <span class="chrono-time-badge">[TIME] ${escapeHtml(p.taken_at_utc || 'Unknown Date')}</span>
             </div>
             ${locTag}
           </div>
@@ -2648,16 +3266,16 @@ function appendChronoTimelineCard(data) {
               ${postCompanions}
               ${postVisionBrief}
               <div class="chrono-eng-row">
-                <span>❤️ ${escapeHtml(String(p.likes || 0))} likes</span>
-                <span>💬 ${escapeHtml(String(p.comments || 0))} comments</span>
-                <a href="${escapeHtml(p.post_url || '#')}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);margin-left:auto;font-weight:600">[ 🔗 Direct Post ]</a>
+                <span>[LIKES: ${escapeHtml(String(p.likes || 0))}]</span>
+                <span>[COMMENTS: ${escapeHtml(String(p.comments || 0))}]</span>
+                <a href="${escapeHtml(p.post_url || '#')}" target="_blank" rel="noopener noreferrer" style="color:var(--cyan);margin-left:auto;font-weight:600">[ [LINK] Direct Post ]</a>
               </div>
               <div class="post-rev-toolbar">
                 <span class="post-rev-lbl">REVERSE SEARCH:</span>
-                <a href="${escapeHtml(rev.google_lens || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-lens" title="Search via Google Lens">🔍 Lens</a>
-                <a href="${escapeHtml(rev.yandex_images || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-yandex" title="Search via Yandex Visual">🇷🇺 Yandex</a>
-                <a href="${escapeHtml(rev.bing_visual || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-bing" title="Search via Bing Visual">🔷 Bing</a>
-                <a href="${escapeHtml(rev.tineye || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-tineye" title="Search via TinEye">🤖 TinEye</a>
+                <a href="${escapeHtml(rev.google_lens || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-lens" title="Search via Google Lens">[LENS]</a>
+                <a href="${escapeHtml(rev.yandex_images || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-yandex" title="Search via Yandex Visual">[YDX] Yandex</a>
+                <a href="${escapeHtml(rev.bing_visual || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-bing" title="Search via Bing Visual">[BING] Bing</a>
+                <a href="${escapeHtml(rev.tineye || '#')}" target="_blank" rel="noopener noreferrer" class="post-rev-btn rev-btn-tineye" title="Search via TinEye">[TINEYE] TinEye</a>
               </div>
             </div>
           </div>
@@ -2671,20 +3289,20 @@ function appendChronoTimelineCard(data) {
   card.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(0,217,255,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
       <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">📍</span>
+        <span class="tactical-tag">[GEO]</span>
         <span style="color:var(--cyan);font-weight:800;font-size:0.88rem;letter-spacing:0.04em">CHRONO-LOCATION & MOVEMENT TIMELINE</span>
       </div>
       <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(0,217,255,0.12);border:1px solid rgba(0,217,255,0.35);color:var(--cyan);border-radius:3px">@${escapeHtml(uname)} (${totalPosts} posts)</span>
     </div>
     <div style="margin-bottom:0.75rem;padding:0.6rem 0.85rem;background:rgba(56,189,248,0.12);border:1px solid rgba(56,189,248,0.3);border-radius:6px;display:flex;align-items:center;justify-content:space-between;gap:0.5rem;">
       <div>
-        <div style="font-weight:700;color:#38bdf8;font-size:0.82rem;">🗺️ Interactive Geotag & Movement Map Ready</div>
+        <div style="font-weight:700;color:#38bdf8;font-size:0.82rem;">[MAP] Geotag & Movement Analytics Ready</div>
         <div style="font-size:0.7rem;color:var(--text-muted);">Pins & flight vectors plotted on Leaflet map in the right panel</div>
       </div>
-      <button onclick="switchIntelTab('map')" style="padding:0.35rem 0.75rem;background:#0ea5e9;color:#fff;border:none;border-radius:4px;font-weight:700;font-size:0.75rem;cursor:pointer;white-space:nowrap;">[ OPEN LIVE MAP ➔ ]</button>
+      <button onclick="switchIntelTab('map')" style="padding:0.35rem 0.75rem;background:#0ea5e9;color:#fff;border:none;border-radius:4px;font-weight:700;font-size:0.75rem;cursor:pointer;white-space:nowrap;">[ OPEN LIVE MAP >> ]</button>
     </div>
     ${movementHtml}
-    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-top:0.5rem;margin-bottom:0.3rem">📸 INDIVIDUAL POST IMAGES & 1-CLICK REVERSE SEARCH:</div>
+    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-top:0.5rem;margin-bottom:0.3rem">[MEDIA] INDIVIDUAL POST IMAGES & 1-CLICK REVERSE SEARCH:</div>
     <div class="chrono-posts-grid">
       ${postsHtml}
     </div>
@@ -2698,6 +3316,18 @@ function appendChronoTimelineCard(data) {
 
 function appendStoryHighlightsCard(data) {
   if (!data) return;
+  const uname = data.username || "target";
+  const highlights = data.highlights || [];
+  const interests = data.inferred_interests || [];
+  const totalCount = data.total_highlights || highlights.length;
+  const totalStoryItems = data.total_story_items || 0;
+  const companions = data.tagged_companions || [];
+  const storyItems = data.story_items || [];
+
+  if (totalCount === 0 && storyItems.length === 0 && interests.length === 0 && companions.length === 0) {
+    return; // Don't append empty card if target has no highlights
+  }
+
   const row = document.createElement("div");
   row.className = "message-row ai";
 
@@ -2708,20 +3338,12 @@ function appendStoryHighlightsCard(data) {
   const card = document.createElement("div");
   card.className = "highlights-intelligence-card";
 
-  const uname = data.username || "target";
-  const highlights = data.highlights || [];
-  const interests = data.inferred_interests || [];
-  const totalCount = data.total_highlights || highlights.length;
-  const totalStoryItems = data.total_story_items || 0;
-  const companions = data.tagged_companions || [];
-  const storyItems = data.story_items || [];
-
   let interestsHtml = "";
   if (interests.length > 0) {
-    const chips = interests.map(i => `<span class="highlight-interest-chip">🏷️ ${escapeHtml(i)}</span>`).join(" ");
+    const chips = interests.map(i => `<span class="highlight-interest-chip">[TAGGED] ${escapeHtml(i)}</span>`).join(" ");
     interestsHtml = `
       <div style="margin-top:0.75rem">
-        <div style="font-size:0.72rem;color:#fda4af;font-weight:700;margin-bottom:0.35rem">🌟 INFERRED LIFESTYLE & INTERESTS (FROM HIGHLIGHT CLUSTERS):</div>
+        <div style="font-size:0.72rem;color:#fda4af;font-weight:700;margin-bottom:0.35rem">[INTEL] INFERRED LIFESTYLE & INTERESTS (FROM HIGHLIGHT CLUSTERS):</div>
         <div class="highlight-interests-row">${chips}</div>
       </div>
     `;
@@ -2732,11 +3354,11 @@ function appendStoryHighlightsCard(data) {
     const cPills = companions.map(c => {
       const hNames = (c.highlights || []).map(h => `"${h}"`).join(", ");
       const nameText = c.full_name ? ` (${c.full_name})` : "";
-      return `<a href="${escapeHtml(c.profile_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill">👤 @${escapeHtml(c.username)}${escapeHtml(nameText)} <span style="opacity:0.75">(${c.count}x in ${escapeHtml(hNames)})</span></a>`;
+      return `<a href="${escapeHtml(c.profile_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-companion-pill">[USER] @${escapeHtml(c.username)}${escapeHtml(nameText)} <span style="opacity:0.75">(${c.count}x in ${escapeHtml(hNames)})</span></a>`;
     }).join(" ");
     companionsHtml = `
       <div class="highlight-companions-section">
-        <div style="font-size:0.72rem;color:#f43f5e;font-weight:700;margin-bottom:0.35rem">👥 IDENTIFIED COMPANIONS MET & TAGGED IN STORIES:</div>
+        <div style="font-size:0.72rem;color:#f43f5e;font-weight:700;margin-bottom:0.35rem">[NETWORK] IDENTIFIED COMPANIONS MET & TAGGED IN STORIES:</div>
         <div class="highlight-companions-row">${cPills}</div>
       </div>
     `;
@@ -2746,22 +3368,22 @@ function appendStoryHighlightsCard(data) {
   if (storyItems.length > 0) {
     const frameCards = storyItems.slice(0, 16).map((it, idx) => {
       const rev = it.reverse_search || {};
-      const vidBadge = it.is_video ? `<span class="highlight-frame-vid-badge">🎥 Video</span>` : "";
+      const vidBadge = it.is_video ? `<span class="highlight-frame-vid-badge">[VIDEO]</span>` : "";
       const imgTag = it.image_url
         ? `<img src="${escapeHtml(it.image_url)}" class="highlight-frame-thumb-img" alt="Story frame" loading="lazy" onerror="this.style.display='none'">`
-        : `<span style="font-size:1.5rem">📸</span>`;
+        : `<span class="tactical-tag">[FRAME]</span>`;
 
       let metCompanions = "";
       if (it.tagged_companions && it.tagged_companions.length > 0) {
         const compTags = it.tagged_companions.map(tc => `<a href="${escapeHtml(tc.profile_url || '#')}" target="_blank" rel="noopener noreferrer" style="color:#fb7185;font-weight:700">@${escapeHtml(tc.username)}</a>`).join(", ");
-        metCompanions = `<div style="color:#cbd5e1;font-size:0.7rem">👥 <strong>Met / Tagged:</strong> ${compTags}</div>`;
+        metCompanions = `<div style="color:#cbd5e1;font-size:0.7rem">[NETWORK] <strong>Met / Tagged:</strong> ${compTags}</div>`;
       }
 
       let locTag = "";
       if (it.location_name) {
-        locTag = `<a href="${escapeHtml(it.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-frame-loc">📍 ${escapeHtml(it.location_name)}</a>`;
+        locTag = `<a href="${escapeHtml(it.maps_url || '#')}" target="_blank" rel="noopener noreferrer" class="highlight-frame-loc">[GEO] ${escapeHtml(it.location_name)}</a>`;
       } else if (it.inferred_setting) {
-        locTag = `<span class="highlight-frame-loc" style="color:#a7f3d0">📍 ${escapeHtml(it.inferred_setting)}</span>`;
+        locTag = `<span class="highlight-frame-loc" style="color:#a7f3d0">[GEO] ${escapeHtml(it.inferred_setting)}</span>`;
       }
 
       let aiBrief = "";
@@ -2769,13 +3391,13 @@ function appendStoryHighlightsCard(data) {
         const v = it.vision;
         const briefText = v.scene_brief || v.visual_summary || "";
         if (briefText) {
-          aiBrief = `<div class="highlight-frame-brief">🤖 <em>AI Scene Brief:</em> ${escapeHtml(briefText)}</div>`;
+          aiBrief = `<div class="highlight-frame-brief">[SCENE RECON] <em>Analysis:</em> ${escapeHtml(briefText)}</div>`;
         }
         if (v.attire_and_style && v.attire_and_style !== "Casual attire") {
-          aiBrief += `<div style="color:#94a3b8;font-size:0.68rem;margin-top:2px">👔 <em>Attire:</em> ${escapeHtml(v.attire_and_style)}</div>`;
+          aiBrief += `<div style="color:#94a3b8;font-size:0.68rem;margin-top:2px">[ATTIRE] <em>Style:</em> ${escapeHtml(v.attire_and_style)}</div>`;
         }
         if (v.ocr_text && v.ocr_text.length > 0) {
-          aiBrief += `<div style="color:#e2e8f0;font-size:0.68rem;margin-top:2px">🔤 <em>OCR:</em> <code>${escapeHtml(v.ocr_text.slice(0, 4).join(', '))}</code></div>`;
+          aiBrief += `<div style="color:#e2e8f0;font-size:0.68rem;margin-top:2px">[OCR] <em>Text:</em> <code>${escapeHtml(v.ocr_text.slice(0, 4).join(', '))}</code></div>`;
         }
       }
 
@@ -2783,9 +3405,9 @@ function appendStoryHighlightsCard(data) {
       if (rev.google_lens && rev.google_lens !== "#") {
         revBar = `
           <div style="display:flex;gap:4px;margin-top:auto">
-            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.62rem;padding:2px 6px">🔍 Lens</a>
-            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.62rem;padding:2px 6px">🇷🇺 Yandex</a>
-            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.62rem;padding:2px 6px">🔷 Bing</a>
+            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="font-size:0.62rem;padding:2px 6px">[LENS]</a>
+            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="font-size:0.62rem;padding:2px 6px">[YDX] Yandex</a>
+            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="font-size:0.62rem;padding:2px 6px">[BING] Bing</a>
           </div>
         `;
       }
@@ -2798,7 +3420,7 @@ function appendStoryHighlightsCard(data) {
           </div>
           <div class="highlight-frame-content">
             <div class="highlight-frame-header">
-              <span class="highlight-frame-date">🕒 ${escapeHtml(it.taken_at_utc || 'N/A')} (📁 ${escapeHtml(it.highlight_title || 'Story')})</span>
+              <span class="highlight-frame-date">[TIME] ${escapeHtml(it.taken_at_utc || 'N/A')} ([COLLECTION] ${escapeHtml(it.highlight_title || 'Story')})</span>
               ${locTag}
             </div>
             ${metCompanions}
@@ -2811,7 +3433,7 @@ function appendStoryHighlightsCard(data) {
 
     itemsHtml = `
       <div class="highlight-frames-container">
-        <div style="font-size:0.72rem;color:#fb7185;font-weight:700;margin-bottom:0.35rem">📸 GRANULAR STORY FRAMES & MULTIMODAL FORENSICS (${totalStoryItems || storyItems.length} frames):</div>
+        <div style="font-size:0.72rem;color:#fb7185;font-weight:700;margin-bottom:0.35rem">[MEDIA] GRANULAR STORY FRAMES & MULTIMODAL FORENSICS (${totalStoryItems || storyItems.length} frames):</div>
         <div class="highlight-frames-grid">
           ${frameCards}
         </div>
@@ -2824,7 +3446,7 @@ function appendStoryHighlightsCard(data) {
     trayHtml = highlights.map(hl => {
       const coverImg = hl.cover_url
         ? `<img src="${escapeHtml(hl.cover_url)}" class="highlight-cover-img" alt="${escapeHtml(hl.title || '')}" loading="lazy" onerror="this.style.display='none'">`
-        : `<span class="highlight-fallback-icon">✨</span>`;
+        : `<span class="highlight-fallback-icon">[FRAME]</span>`;
       const title = hl.title || "Story";
       const count = hl.media_count || (hl.items ? hl.items.length : 1);
       const cat = (hl.categories && hl.categories[0]) || hl.category || "Lifestyle";
@@ -2834,10 +3456,10 @@ function appendStoryHighlightsCard(data) {
       if (rev.google_lens && rev.google_lens !== "#") {
         revHtml = `
           <div class="highlight-rev-bar" onclick="event.stopPropagation()">
-            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" title="Google Lens Reverse Search">🔍 Lens</a>
-            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" title="Yandex Visual Search">🇷🇺 Ydx</a>
-            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" title="Bing Visual Search">🔷 Bing</a>
-            <a href="${escapeHtml(rev.tineye)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn tineye" title="TinEye Reverse Search">🤖 Tin</a>
+            <a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" title="Google Lens Reverse Search">[LENS]</a>
+            <a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" title="Yandex Visual Search">[YDX]</a>
+            <a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" title="Bing Visual Search">[BING] Bing</a>
+            <a href="${escapeHtml(rev.tineye)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn tineye" title="TinEye Reverse Search">[TIN]</a>
           </div>
         `;
       }
@@ -2863,12 +3485,12 @@ function appendStoryHighlightsCard(data) {
   card.innerHTML = `
     <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid rgba(244,63,94,0.3);padding-bottom:0.5rem;margin-bottom:0.65rem">
       <div style="display:flex;align-items:center;gap:0.5rem">
-        <span style="font-size:1.15rem">🌟</span>
+        <span class="tactical-tag">[HIGHLIGHTS]</span>
         <span style="color:#fb7185;font-weight:800;font-size:0.88rem;letter-spacing:0.04em">STORY HIGHLIGHTS & GRANULAR FORENSICS</span>
       </div>
       <span class="hud-badge" style="font-size:0.68rem;padding:2px 7px;background:rgba(244,63,94,0.12);border:1px solid rgba(244,63,94,0.35);color:#fb7185;border-radius:3px">@${escapeHtml(uname)} (${totalCount} highlights, ${totalStoryItems} frames)</span>
     </div>
-    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-bottom:0.2rem">📸 STORY HIGHLIGHT COLLECTIONS & 1-CLICK REVERSE SEARCH:</div>
+    <div style="font-size:0.72rem;color:var(--text-muted);font-weight:700;margin-bottom:0.2rem">[MEDIA] STORY HIGHLIGHT COLLECTIONS & 1-CLICK REVERSE SEARCH:</div>
     <div class="highlights-tray">
       ${trayHtml}
     </div>
@@ -2876,7 +3498,7 @@ function appendStoryHighlightsCard(data) {
     ${itemsHtml}
     ${interestsHtml}
     <div style="margin-top:0.7rem;font-size:0.72rem;color:var(--text-muted)">
-      💡 Click any story highlight to investigate, or use the 1-click reverse search buttons below each cover & frame to trace origins.
+      [NOTE] Click any story highlight to investigate, or use the 1-click reverse search buttons below each cover & frame to trace origins.
     </div>
   `;
 
@@ -2904,6 +3526,13 @@ function removeElement(id) {
   if (!el) return;
   if (typeof el._cleanupThinking === "function") {
     el._cleanupThinking();
+  }
+  if (State.activeFlightAudio) {
+    try {
+      State.activeFlightAudio.pause();
+      State.activeFlightAudio.currentTime = 0;
+    } catch (_) {}
+    State.activeFlightAudio = null;
   }
   const thinkingCard = el.querySelector(".og-thinking-card");
   if (thinkingCard && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
@@ -2968,16 +3597,16 @@ function openImageLightbox(imageUrl, title, subtitle, postUrl, reverseSearch) {
   const rev = reverseSearch || {};
   let revLinks = "";
   if (postUrl && postUrl !== "#") {
-    revLinks += `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn" style="background:#2563eb;color:#fff;padding:6px 12px;font-size:0.75rem;border-radius:4px;text-decoration:none">🔗 Open on Instagram</a>`;
+    revLinks += `<a href="${escapeHtml(postUrl)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn" style="background:#2563eb;color:#fff;padding:6px 12px;font-size:0.75rem;border-radius:4px;text-decoration:none">[IG] Open on Instagram</a>`;
   }
   if (rev.google_lens && rev.google_lens !== "#") {
-    revLinks += `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="padding:6px 12px;font-size:0.75rem">🔍 Google Lens</a>`;
+    revLinks += `<a href="${escapeHtml(rev.google_lens)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn lens" style="padding:6px 12px;font-size:0.75rem">[LENS] Google Lens</a>`;
   }
   if (rev.yandex_images && rev.yandex_images !== "#") {
-    revLinks += `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="padding:6px 12px;font-size:0.75rem">🇷🇺 Yandex</a>`;
+    revLinks += `<a href="${escapeHtml(rev.yandex_images)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn yandex" style="padding:6px 12px;font-size:0.75rem">[YDX] Yandex</a>`;
   }
   if (rev.bing_visual && rev.bing_visual !== "#") {
-    revLinks += `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="padding:6px 12px;font-size:0.75rem">🔷 Bing</a>`;
+    revLinks += `<a href="${escapeHtml(rev.bing_visual)}" target="_blank" rel="noopener noreferrer" class="hl-rev-btn bing" style="padding:6px 12px;font-size:0.75rem">[BING] Bing</a>`;
   }
 
   const root = document.createElement("div");
@@ -3066,12 +3695,12 @@ function renderMarkdown(text) {
 
 function statusIcon(status) {
   const icons = {
-    complete: "✓",
-    done: "✓",
-    success: "✓",
+    complete: "[OK]",
+    done: "[OK]",
+    success: "[OK]",
     running: '<span class="activity-spinner"></span>',
-    warning: "⚠",
-    blocked: "✕",
+    warning: "[WARN]",
+    blocked: "[BLOCKED]",
     idle: "•"
   };
   return icons[status] || "•";
@@ -3102,27 +3731,27 @@ function openInstagramSessionModal() {
       <div class="session-modal-card" style="max-width:560px;width:94%">
         <div class="session-modal-header">
           <div style="display:flex;align-items:center;gap:0.5rem">
-            <span style="font-size:1.2rem">🛡️</span>
+            <span class="tactical-tag">[AUTH]</span>
             <span style="font-weight:700;font-size:0.95rem;color:var(--text-primary)">Safe Instagram Collector & Session Bridge</span>
           </div>
-          <button type="button" class="session-modal-close" onclick="closeInstagramSessionModal()">✕</button>
+          <button type="button" class="session-modal-close" onclick="closeInstagramSessionModal()">[X]</button>
         </div>
         <div style="display:flex;gap:0.4rem;padding:0.6rem 1rem 0;border-bottom:1px solid var(--border)">
-          <button type="button" id="ig-tab-btn-safe" onclick="switchIgModalTab('safe')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:700;border:none;border-bottom:2px solid #10b981;background:transparent;color:#10b981;cursor:pointer">🛡️ Safe Browser Collector (Ban-Proof)</button>
-          <button type="button" id="ig-tab-btn-cookie" onclick="switchIgModalTab('cookie')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);cursor:pointer">🔑 Legacy Session Cookie</button>
+          <button type="button" id="ig-tab-btn-safe" onclick="switchIgModalTab('safe')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:700;border:none;border-bottom:2px solid #10b981;background:transparent;color:#10b981;cursor:pointer">[BAN-PROOF] Safe Browser Collector (Ban-Proof)</button>
+          <button type="button" id="ig-tab-btn-cookie" onclick="switchIgModalTab('cookie')" style="padding:0.45rem 0.85rem;font-size:0.78rem;font-weight:600;border:none;border-bottom:2px solid transparent;background:transparent;color:var(--text-muted);cursor:pointer">[KEY] Legacy Session Cookie</button>
         </div>
         <div class="session-modal-body" id="ig-tab-safe">
           <div style="background:rgba(56,189,248,0.08);border:1px solid rgba(56,189,248,0.35);border-radius:8px;padding:0.75rem;margin-bottom:0.85rem">
             <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:0.45rem">
-              <span style="font-size:0.8rem;font-weight:800;color:#38bdf8">⚡ Auto Stealth Browser Scan (Playwright)</span>
-              <span id="ig-modal-health-badge" style="font-size:0.7rem;font-weight:700;color:#10b981">🛡️ Checking health...</span>
+              <span style="font-size:0.8rem;font-weight:800;color:#38bdf8">[STEALTH] Auto Browser Scan (Playwright)</span>
+              <span id="ig-modal-health-badge" style="font-size:0.7rem;font-weight:700;color:#10b981">[SEC] Checking health...</span>
             </div>
             <p style="font-size:0.73rem;color:var(--text-secondary);margin:0 0 0.55rem;line-height:1.4">
               Uses headless Chrome + saved burner <code>sessionid</code> + automatic cooldown timer for 100% hands-free deep extraction (Posts, Tagged, Comments, Following, Chrono-Rhythm).
             </p>
             <div style="display:flex;gap:0.45rem">
-              <input type="text" id="ig-auto-target-input" placeholder="Target username e.g. swaraj_wattamwar1" style="flex:1;padding:0.45rem 0.65rem;font-size:0.8rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none">
-              <button type="button" id="ig-auto-scan-btn" onclick="runAutoStealthIgScan()" style="padding:0.45rem 0.9rem;font-size:0.78rem;font-weight:700;border:none;border-radius:6px;background:#38bdf8;color:#0b1220;cursor:pointer;white-space:nowrap">🚀 Launch Scan</button>
+              <input type="text" id="ig-auto-target-input" placeholder="Target username e.g. elonmusk" style="flex:1;padding:0.45rem 0.65rem;font-size:0.8rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none">
+              <button type="button" id="ig-auto-scan-btn" onclick="runAutoStealthIgScan()" style="padding:0.45rem 0.9rem;font-size:0.78rem;font-weight:700;border:none;border-radius:6px;background:#38bdf8;color:#0b1220;cursor:pointer;white-space:nowrap">[RUN] Launch Scan</button>
             </div>
             <div id="ig-auto-scan-status" style="font-size:0.75rem;margin-top:0.45rem;display:none"></div>
           </div>
@@ -3145,19 +3774,19 @@ function openInstagramSessionModal() {
             2. <b>1-Click Extension:</b> Repo ka <code>extension/</code> folder Chrome me load karein (<i>Load unpacked</i>) to auto-sync bina copy-paste ke!
           </div>
           <div style="display:flex;gap:0.5rem;margin-bottom:0.75rem">
-            <button type="button" id="ig-copy-snippet-btn" onclick="copySafeCollectorSnippet()" style="flex:1;padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:700;border:1px solid rgba(16,185,129,0.45);border-radius:6px;background:rgba(16,185,129,0.12);color:#10b981;cursor:pointer">📋 Copy Safe Collector Script</button>
-            <button type="button" onclick="pasteFromClipboardToCollector()" style="padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:600;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);cursor:pointer">📥 Paste Clipboard</button>
+            <button type="button" id="ig-copy-snippet-btn" onclick="copySafeCollectorSnippet()" style="flex:1;padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:700;border:1px solid rgba(16,185,129,0.45);border-radius:6px;background:rgba(16,185,129,0.12);color:#10b981;cursor:pointer">[CLIP] Copy Safe Collector Script</button>
+            <button type="button" onclick="pasteFromClipboardToCollector()" style="padding:0.5rem 0.75rem;font-size:0.78rem;font-weight:600;border:1px solid var(--border);border-radius:6px;background:transparent;color:var(--text-secondary);cursor:pointer">[EXPORT] Paste Clipboard</button>
           </div>
           <textarea id="ig-collector-json-input" rows="4" placeholder='Collector complete hone ke baad JSON yahan paste karein {"username": "...", "following": [...], ...}' style="width:100%;box-sizing:border-box;padding:0.55rem 0.7rem;font-size:0.76rem;font-family:var(--font-mono);border:1px solid var(--border);border-radius:6px;background:var(--bg-card);color:var(--text-primary);outline:none;margin-bottom:0.65rem;resize:vertical"></textarea>
           <div id="ig-collector-status" style="font-size:0.78rem;margin-bottom:0.65rem;display:none"></div>
           <div style="display:flex;justify-content:flex-end;gap:0.5rem">
             <button type="button" class="btn-cancel" onclick="closeInstagramSessionModal()" style="padding:0.45rem 0.85rem;font-size:0.78rem;border:1px solid var(--border);border-radius:5px;background:transparent;color:var(--text-secondary);cursor:pointer">Cancel</button>
-            <button type="button" onclick="submitCollectorJson()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:#10b981;color:#0f172a;cursor:pointer">⚡ Analyze &amp; Render Intelligence</button>
+            <button type="button" onclick="submitCollectorJson()" style="padding:0.45rem 1rem;font-size:0.78rem;font-weight:700;border:none;border-radius:5px;background:#10b981;color:#0f172a;cursor:pointer">[ANALYZE &amp; RENDER INTEL]</button>
           </div>
         </div>
         <div class="session-modal-body" id="ig-tab-cookie" style="display:none">
           <p style="font-size:0.78rem;color:#fbbf24;margin-bottom:0.65rem;line-height:1.4">
-            ⚠️ <b>Warning:</b> Server-side <code>sessionid</code> queries par Meta aggressive rate-limiting/checkpoint laga sakta hai. Ban se bachne ke liye <b>Safe Browser Collector</b> tab recommend kiya jata hai.
+            <b>[CAUTION]:</b> Server-side <code>sessionid</code> queries par Meta aggressive rate-limiting/checkpoint laga sakta hai. Ban se bachne ke liye <b>Safe Browser Collector</b> tab recommend kiya jata hai.
           </p>
           <div style="background:var(--bg-secondary, rgba(0,0,0,0.2));border:1px solid var(--border);border-radius:6px;padding:0.6rem 0.8rem;font-size:0.75rem;color:var(--text-muted);margin-bottom:0.85rem;line-height:1.4">
             <b>3 Easy Steps:</b><br>
@@ -3210,18 +3839,18 @@ async function copySafeCollectorSnippet() {
     const scriptBody = await resp.text();
     const snippet = `window.__OSINTGPT_COLLECTOR_CONFIG__ = { maxFollowingPages: ${pages}, maxCommentPosts: ${cmtPosts} };\n${scriptBody}`;
     await navigator.clipboard.writeText(snippet);
-    if (btn) btn.textContent = "✓ Script Copied! Paste in IG Console";
+    if (btn) btn.textContent = "[OK] Script Copied! Paste in IG Console";
     if (statusEl) {
       statusEl.style.display = "block";
       statusEl.style.color = "#10b981";
-      statusEl.textContent = "✅ Collector script copied! Ab Instagram profile tab ke Console me paste karein.";
+      statusEl.textContent = "[OK] Collector script copied! Ab Instagram profile tab ke Console me paste karein.";
     }
-    setTimeout(() => { if (btn) btn.textContent = "📋 Copy Safe Collector Script"; }, 3000);
+    setTimeout(() => { if (btn) btn.textContent = "[CLIP] Copy Safe Collector Script"; }, 3000);
   } catch (err) {
     if (statusEl) {
       statusEl.style.display = "block";
       statusEl.style.color = "var(--red, #ef4444)";
-      statusEl.textContent = "❌ Copy failed: " + err.message;
+      statusEl.textContent = "[FAIL] Copy failed: " + err.message;
     }
   }
 }
@@ -3236,7 +3865,7 @@ async function pasteFromClipboardToCollector() {
     if (statusEl) {
       statusEl.style.display = "block";
       statusEl.style.color = "#fbbf24";
-      statusEl.textContent = "⚠️ Clipboard read permission denied — box me manually Cmd+V / Ctrl+V karein.";
+      statusEl.textContent = "[CAUTION] Clipboard read permission denied — box me manually Cmd+V / Ctrl+V karein.";
     }
   }
 }
@@ -3253,7 +3882,7 @@ async function submitCollectorJson() {
     if (statusEl) {
       statusEl.style.display = "block";
       statusEl.style.color = "var(--red, #ef4444)";
-      statusEl.textContent = "❌ Invalid JSON. Make sure you pasted the complete output from the Safe Collector.";
+      statusEl.textContent = "[FAIL] Invalid JSON. Make sure you pasted the complete output from the Safe Collector.";
     }
     return;
   }
@@ -3291,7 +3920,7 @@ async function submitCollectorJson() {
     if (statusEl) {
       statusEl.style.display = "block";
       statusEl.style.color = "var(--red, #ef4444)";
-      statusEl.textContent = "❌ Error: " + err.message;
+      statusEl.textContent = "[FAIL] Error: " + err.message;
     }
   }
 }
@@ -3326,7 +3955,7 @@ async function submitInstagramSession() {
     if (res.ok) {
       if (statusEl) {
         statusEl.style.color = "var(--emerald, #10b981)";
-        statusEl.textContent = "✅ Connected! Authenticated with Instagram.";
+        statusEl.textContent = "[OK] Connected! Authenticated with Instagram.";
       }
       setTimeout(() => {
         closeInstagramSessionModal();
@@ -3339,17 +3968,23 @@ async function submitInstagramSession() {
         if (data.interest_profile) {
           appendInterestCard(data.interest_profile);
         }
+        if (data.closest_friends && data.closest_friends.length > 0) {
+          appendClosestFriendsCard(data.closest_friends);
+        }
+        if (data.chrono_rhythm && data.chrono_rhythm.total_posts_analyzed > 0) {
+          appendChronoRhythmCard(data.chrono_rhythm);
+        }
       }, 700);
     } else {
       if (statusEl) {
         statusEl.style.color = "var(--red, #ef4444)";
-        statusEl.textContent = "❌ " + (data.detail || "Failed to save session");
+        statusEl.textContent = "[FAIL] " + (data.detail || "Failed to save session");
       }
     }
   } catch (err) {
     if (statusEl) {
       statusEl.style.color = "var(--red, #ef4444)";
-      statusEl.textContent = "❌ Network error: " + err.message;
+      statusEl.textContent = "[FAIL] Network error: " + err.message;
     }
   }
 }
@@ -3367,8 +4002,8 @@ window.submitCollectorJson = submitCollectorJson;
 // ────────────────────────────────────────────────────────────────
 
 function initSidebar() {
-  const isCollapsed = localStorage.getItem("og_sidebar_collapsed") === "true";
-  if (isCollapsed && Dom.chatSidebar) {
+  const isExplicitlyOpen = localStorage.getItem("og_sidebar_collapsed") === "false";
+  if (!isExplicitlyOpen && Dom.chatSidebar) {
     Dom.chatSidebar.classList.add("collapsed");
   }
 }
@@ -3466,7 +4101,7 @@ function renderSidebarItems(items, query = "") {
         </div>
         <div class="sidebar-item-snippet">${escapeHtml(c.initial_message || "Investigation session")}</div>
         <div class="sidebar-item-actions">
-          <button class="sidebar-btn-del" title="Delete conversation" onclick="deleteConversation('${c.conversation_id}', event)">✕</button>
+          <button class="sidebar-btn-del" title="Delete conversation" onclick="deleteConversation('${c.conversation_id}', event)">[X]</button>
         </div>
       `;
       Dom.sidebarChatList.appendChild(itemEl);
@@ -3656,10 +4291,10 @@ function renderLocationMap(markers, routes) {
     const popupHtml = `
       <div style="font-family:sans-serif;min-width:180px;max-width:240px;">
         ${imgThumb}
-        <div style="font-weight:700;color:#38bdf8;font-size:0.85rem;">📍 ${escapeHtml(m.location_name)}</div>
-        <div style="font-size:0.68rem;color:#94a3b8;font-family:monospace;margin-top:0.15rem;">🕒 ${escapeHtml(m.timestamp || '')}</div>
+        <div style="font-weight:700;color:#38bdf8;font-size:0.85rem;">[GEO] ${escapeHtml(m.location_name)}</div>
+        <div style="font-size:0.68rem;color:#94a3b8;font-family:monospace;margin-top:0.15rem;">[TIME] ${escapeHtml(m.timestamp || '')}</div>
         ${m.setting ? `<div style="font-size:0.73rem;color:#e2e8f0;margin-top:0.3rem;">${escapeHtml(m.setting)}</div>` : ''}
-        ${m.post_url ? `<a href="${m.post_url}" target="_blank" rel="noopener noreferrer" style="color:#06b6d4;font-size:0.75rem;font-weight:600;display:inline-block;margin-top:0.4rem;">🔗 View Instagram Post</a>` : ''}
+        ${m.post_url ? `<a href="${m.post_url}" target="_blank" rel="noopener noreferrer" style="color:#06b6d4;font-size:0.75rem;font-weight:600;display:inline-block;margin-top:0.4rem;">[IG] View Instagram Post</a>` : ''}
       </div>
     `;
 
@@ -3679,10 +4314,10 @@ function renderLocationMap(markers, routes) {
           opacity: 0.85,
           dashArray: "6, 8",
         });
-        const tooltipContent = `✈️ <b>${escapeHtml(r.inferred_mode || 'Transit')}</b>: ${escapeHtml(r.origin_name)} ➔ ${escapeHtml(r.destination_name)} (~${r.distance_km} km | ${r.time_delta_hours}h gap)`;
+        const tooltipContent = `[TRANSIT] <b>${escapeHtml(r.inferred_mode || 'Transit')}</b>: ${escapeHtml(r.origin_name)} -> ${escapeHtml(r.destination_name)} (~${r.distance_km} km | ${r.time_delta_hours}h gap)`;
         poly.bindTooltip(tooltipContent, { sticky: true });
         State.mapRoutesGroup.addLayer(poly);
-        summaryTexts.push(`✈️ ${escapeHtml(r.origin_name)} ➔ ${escapeHtml(r.destination_name)} (${r.inferred_mode})`);
+        summaryTexts.push(`[TRANSIT] ${escapeHtml(r.origin_name)} -> ${escapeHtml(r.destination_name)} (${r.inferred_mode})`);
       }
     });
     if (routesSummaryEl) {
@@ -3968,18 +4603,18 @@ function renderNarrativeStory(narrativeData) {
     card.className = "story-chapter-card";
 
     const thumbImg = ch.image_url ? `<img src="${ch.image_url}" style="width:100%;max-height:140px;object-fit:cover;border-radius:4px;margin-bottom:0.4rem;display:block;" referrerpolicy="no-referrer" />` : "";
-    const postLink = ch.post_url ? `<a href="${ch.post_url}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-size:0.72rem;font-weight:600;">🔗 Inspect Post</a>` : "";
+    const postLink = ch.post_url ? `<a href="${ch.post_url}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8;font-size:0.72rem;font-weight:600;">[INSPECT] View Post</a>` : "";
 
     card.innerHTML = `
       <div class="story-ch-top">
         <span class="story-ch-badge">CHAPTER ${escapeHtml(String(ch.chapter || '•'))}</span>
-        <span class="story-ch-meta">🕒 ${escapeHtml(ch.timestamp || '')}</span>
+        <span class="story-ch-meta">[TIME] ${escapeHtml(ch.timestamp || '')}</span>
       </div>
       <div class="story-ch-title">${escapeHtml(ch.title || '')}</div>
       ${thumbImg}
       <div class="story-ch-content">${escapeHtml(ch.content || '')}</div>
       <div class="story-ch-footer">
-        <span style="color:#94a3b8;font-family:var(--font-mono);font-size:0.7rem;">📍 ${escapeHtml(ch.location || '')}</span>
+        <span style="color:#94a3b8;font-family:var(--font-mono);font-size:0.7rem;">[GEO] ${escapeHtml(ch.location || '')}</span>
         ${postLink}
       </div>
     `;
@@ -4013,7 +4648,7 @@ function renderPlatformPivot(pivotData) {
     card.innerHTML = `
       <div class="pivot-card-top">
         <div class="pivot-card-identity">
-          <span class="pivot-icon">${m.icon || '🌐'}</span>
+          <span class="pivot-icon">[PIVOT]</span>
           <span class="pivot-name">${escapeHtml(m.platform || '')}</span>
         </div>
         <span class="pivot-badge ${isFound ? 'verified' : 'none'}">${isFound ? 'FOUND' : 'NOT FOUND'}</span>
@@ -4057,14 +4692,14 @@ async function triggerCrossCorrelation() {
 
     resBox.innerHTML = `
       <div style="font-weight:700;color:#38bdf8;margin-bottom:0.25rem;">
-        🔗 Correlation Score: <span style="color:#22c55e;">${data.correlation_score}% (${data.confidence})</span>
+        [CORRELATION SCORE]: <span style="color:#22c55e;">${data.correlation_score}% (${data.confidence})</span>
       </div>
       <div style="font-size:0.72rem;color:var(--text-color);margin-bottom:0.25rem;">
         <b>Verdict:</b> ${escapeHtml(data.verdict || '')}
       </div>
       <div style="font-size:0.7rem;color:var(--text-muted);font-family:var(--font-mono);">
-        👥 <b>Mutual Associates:</b> ${escapeHtml(mutuals)}<br/>
-        📍 <b>Common Locations:</b> ${escapeHtml(locs)}
+        <b>[MUTUAL ASSOCIATES]:</b> ${escapeHtml(mutuals)}<br/>
+        <b>[COMMON GEOTAGS]:</b> ${escapeHtml(locs)}
       </div>
     `;
   } catch (err) {
@@ -4139,13 +4774,13 @@ function appendRecoveryTelemetryCard(data) {
       <div class="recovery-coords-grid">
         ${data.masked_email ? `
         <div class="recovery-coord-box email-box">
-          <div class="recovery-coord-label">📧 REAL OBFUSCATED EMAIL HINT</div>
+          <div class="recovery-coord-label">[TELEMETRY] OBFUSCATED EMAIL HINT</div>
           <div class="recovery-coord-value">${escapeHtml(data.masked_email)}</div>
           <div class="recovery-coord-sub">Extracted directly from Instagram</div>
         </div>` : ''}
         ${data.masked_phone ? `
         <div class="recovery-coord-box phone-box">
-          <div class="recovery-coord-label">📞 REAL OBFUSCATED PHONE HINT</div>
+          <div class="recovery-coord-label">[TELEMETRY] OBFUSCATED PHONE HINT</div>
           <div class="recovery-coord-value">${escapeHtml(data.masked_phone)}</div>
           <div class="recovery-coord-sub">Extracted directly from Instagram</div>
         </div>` : ''}
@@ -4155,18 +4790,18 @@ function appendRecoveryTelemetryCard(data) {
     coordsSection = `
       <div style="background:rgba(245,158,11,0.06); border:1px solid rgba(245,158,11,0.3); border-radius:6px; padding:0.75rem; margin-bottom:0.85rem; font-size:0.78rem;">
         <div style="font-weight:700; color:#fbbf24; margin-bottom:0.35rem; display:flex; align-items:center; gap:0.4rem;">
-          <span>🛡️</span> <span>Meta Edge Protection: Google reCAPTCHA Enterprise Active</span>
+          <span>[GUARD]</span> <span>Meta Edge Protection: Google reCAPTCHA Enterprise Active</span>
         </div>
         <p style="color:var(--text-color); margin:0 0 0.5rem 0; line-height:1.4;">
           Meta's anti-scraping shield serves an interactive reCAPTCHA before dispatching contact masks to automated scripts.
         </p>
         <div style="display:flex; flex-wrap:wrap; gap:0.4rem;">
           <a href="${escapeHtml(resetUrl)}" target="_blank" rel="noopener noreferrer" class="btn-recovery-pivot" style="display:inline-flex; align-items:center; gap:0.35rem; text-decoration:none; background:#0ea5e9; color:#fff;">
-            <span>🔗</span> Open Official Instagram Password Reset
+            <span>[PORTAL]</span> Open Official Instagram Password Reset
           </a>
         </div>
         <div style="margin-top:0.5rem; font-size:0.72rem; color:var(--text-muted); font-family:var(--font-mono);">
-          💡 <strong>Tip:</strong> If you see the masked email (e.g. <code>n*******7@gmail.com</code>) on Instagram, paste it as <code>mask: n*******7@gmail.com</code> to instantly unmask and verify!
+          <strong>[NOTE]:</strong> If you see the masked email (e.g. <code>n*******7@gmail.com</code>) on Instagram, paste it as <code>mask: n*******7@gmail.com</code> to instantly unmask and verify!
         </div>
       </div>
     `;
@@ -4178,11 +4813,11 @@ function appendRecoveryTelemetryCard(data) {
       const isTop = idx === 0;
       const isVerified = (c.confidence >= 98) || (data.confirmed_active_email && data.confirmed_active_email.email.toLowerCase() === c.email.toLowerCase());
       const barColor = isVerified ? "#10b981" : (isTop ? "#10b981" : "#0ea5e9");
-      const badgeText = isVerified ? "🏆 100% VERIFIED REAL EMAIL" : `${c.confidence}% Match ${isTop ? '★' : ''}`;
+      const badgeText = isVerified ? "[CONFIRMED REAL EMAIL]" : `${c.confidence}% Match ${isTop ? '[TOP]' : ''}`;
       return `
         <div class="recovery-candidate-item ${isVerified ? 'top-match verified-active-lead' : (isTop ? 'top-match' : '')}" style="${isVerified ? 'border: 1.5px solid #10b981; background: rgba(16,185,129,0.08);' : ''}">
           <div class="recovery-cand-header">
-            <span class="recovery-cand-email">🎯 <strong>${escapeHtml(c.email)}</strong></span>
+            <span class="recovery-cand-email">[TARGET] <strong>${escapeHtml(c.email)}</strong></span>
             <span class="recovery-cand-score" style="color:${barColor}; font-weight:700;">${badgeText}</span>
           </div>
           <div class="recovery-cand-meter">
@@ -4191,15 +4826,15 @@ function appendRecoveryTelemetryCard(data) {
           <div class="recovery-cand-rationale">${escapeHtml(c.rationale)}</div>
           ${isVerified ? `
           <div style="margin-top:0.35rem; font-size:0.75rem; color:#10b981; font-weight:600; display:flex; align-items:center; gap:0.35rem;">
-            <span>✅</span> Confirmed live registrations detected via automated Holehe chaining!
+            <span>[CONFIRMED]</span> Live registrations detected via automated Holehe chaining!
           </div>` : `
-          <button class="btn-recovery-pivot" onclick="quickFillAndSend('${escapeHtml(c.holehe_action || 'verify email ' + c.email)}')">⚡ Verify via Holehe</button>
+          <button class="btn-recovery-pivot" onclick="quickFillAndSend('${escapeHtml(c.holehe_action || 'verify email ' + c.email)}')">[RUN] Verify via Holehe</button>
           `}
         </div>
       `;
     }).join("");
 
-    const titleText = data.confirmed_active_email ? "🎯 Verified Real Email Discovered (Holehe Chained):" : (isDirect ? "🎯 Heuristic Algorithmic Unmasked Candidates:" : "🎯 Target Identity-Derived Permutation Leads:");
+    const titleText = data.confirmed_active_email ? "[IDENTIFIED EMAIL] Verified Real Email Discovered (Holehe Chained):" : (isDirect ? "[TARGET] Heuristic Algorithmic Unmasked Candidates:" : "[TARGET] Target Identity-Derived Permutation Leads:");
     candidatesHtml = `
       <div class="recovery-candidates-section">
         <div style="font-size:0.75rem; color:#38bdf8; font-weight:700; margin-bottom:0.5rem; text-transform:uppercase; letter-spacing:0.5px;">${titleText}</div>
@@ -4211,7 +4846,7 @@ function appendRecoveryTelemetryCard(data) {
   card.innerHTML = `
     <div class="recovery-card-header">
       <div class="recovery-header-left">
-        <span class="recovery-header-badge">🔐 INSTAGRAM RECOVERY RECONNAISSANCE</span>
+        <span class="recovery-header-badge">[AUTH RECOVERY FORENSICS]</span>
         <h3 class="recovery-title">@${escapeHtml(uname)} <span style="font-size:0.85rem; font-weight:normal; opacity:0.8">(${escapeHtml(fullName)})</span></h3>
         <div style="font-size:0.7rem; color:var(--text-muted); font-family:var(--font-mono); margin-top:0.2rem;">Verified Instagram PK: <strong>${escapeHtml(pk)}</strong></div>
       </div>
@@ -4246,11 +4881,11 @@ function renderRecoveryTelemetryIntel(data) {
     topHtml = `
       <div style="background:rgba(16, 185, 129, 0.08); border:1px solid rgba(16, 185, 129, 0.3); border-radius:4px; padding:0.45rem 0.6rem; margin-top:0.4rem;">
         <div style="display:flex; justify-content:space-between; font-size:0.75rem; font-weight:700;">
-          <span style="color:#10b981;">🎯 Top Candidate Lead:</span>
+          <span style="color:#10b981;">[LEAD] Top Candidate Lead:</span>
           <span style="color:#10b981;">${topCandidate.confidence}% Match</span>
         </div>
         <div style="font-size:0.82rem; font-weight:700; color:#f8fafc; margin-top:0.25rem;">${escapeHtml(topCandidate.email)}</div>
-        <button class="btn-dossier-action" style="margin-top:0.35rem; width:100%; padding:0.35rem 0.5rem; font-size:0.72rem; background:#10b981; color:#0f172a; border:none; border-radius:4px; cursor:pointer; font-weight:700;" onclick="quickFillAndSend('${escapeHtml(topCandidate.holehe_action || 'verify email ' + topCandidate.email)}')">⚡ VERIFY VIA HOLEHE</button>
+        <button class="btn-dossier-action" style="margin-top:0.35rem; width:100%; padding:0.35rem 0.5rem; font-size:0.72rem; background:#10b981; color:#0f172a; border:none; border-radius:4px; cursor:pointer; font-weight:700;" onclick="quickFillAndSend('${escapeHtml(topCandidate.holehe_action || 'verify email ' + topCandidate.email)}')">[RUN] VERIFY VIA HOLEHE</button>
       </div>
     `;
   }
@@ -4274,8 +4909,8 @@ function renderRecoveryTelemetryIntel(data) {
   } else {
     coordsHtml = `
       <div style="font-size:0.72rem; color:#fbbf24; background:rgba(245,158,11,0.08); padding:0.4rem 0.5rem; border-radius:4px; border:1px solid rgba(245,158,11,0.3); margin-bottom:0.35rem;">
-        🛡️ Meta reCAPTCHA Active on Reset Gateway.
-        <a href="${escapeHtml(resetUrl)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; display:block; margin-top:0.25rem; font-weight:700; text-decoration:none;">🔗 Open Reset Page ↗</a>
+        [GUARD] Meta reCAPTCHA Active on Reset Gateway.
+        <a href="${escapeHtml(resetUrl)}" target="_blank" rel="noopener noreferrer" style="color:#38bdf8; display:block; margin-top:0.25rem; font-weight:700; text-decoration:none;">[PORTAL] Open Reset Page ↗</a>
       </div>
       <div style="font-size:0.7rem; color:var(--text-muted); font-family:var(--font-mono);">
         Real Target PK: <strong style="color:#f8fafc;">${escapeHtml(pk)}</strong>
@@ -4313,7 +4948,7 @@ function appendHandleMutationCard(data) {
     const listHtml = matches.map(m => `
       <div class="mutation-match-item">
         <div class="mutation-match-left">
-          <span class="mutation-plat-icon">${m.icon || '🌐'}</span>
+          <span class="mutation-plat-icon">[NODE]</span>
           <div class="mutation-plat-info">
             <span class="mutation-plat-name">${escapeHtml(m.platform)}</span>
             <code class="mutation-handle-tag">@${escapeHtml(m.handle)}</code>
@@ -4328,7 +4963,7 @@ function appendHandleMutationCard(data) {
 
     matchesHtml = `
       <div class="mutation-matches-section">
-        <div class="mutation-section-title">🔥 DISCOVERED ALTERNATE PLATFORMS (${matches.length})</div>
+        <div class="mutation-section-title">[DISCOVERED ALTERNATE PLATFORMS] (${matches.length})</div>
         <div class="mutation-matches-list">${listHtml}</div>
       </div>
     `;
@@ -4350,7 +4985,7 @@ function appendHandleMutationCard(data) {
   card.innerHTML = `
     <div class="mutation-card-header">
       <div class="mutation-header-left">
-        <span class="mutation-header-badge">🔀 AI HANDLE MUTATION ENGINE</span>
+        <span class="mutation-header-badge">[TACTICAL HANDLE MUTATION ENGINE]</span>
         <h3 class="mutation-title">@${escapeHtml(rootHandle)} ${fullName ? `<span style="font-size:0.85rem; font-weight:normal; opacity:0.8">(${escapeHtml(fullName)})</span>` : ''}</h3>
         <div class="mutation-subtext">Swept ${allMutations.length} psychological variants across 10+ social registries</div>
       </div>
@@ -4360,7 +4995,7 @@ function appendHandleMutationCard(data) {
     ${matchesHtml}
 
     <div class="mutation-patterns-drawer">
-      <div class="mutation-patterns-title">🎯 Synthesized Pattern Variants:</div>
+      <div class="mutation-patterns-title">[VARIANTS] Synthesized Pattern Variants:</div>
       <div class="mutation-pills-wrap">${candidatesPills}</div>
     </div>
   `;
@@ -4387,7 +5022,7 @@ function appendFacialBiometricCard(data) {
   const label = data.candidate_label || "Candidate Profile";
   const score = Math.max(0, Math.min(100, Number(data.match_confidence || 0)));
   const classification = data.classification || "UNKNOWN";
-  const badgeEmoji = data.badge_emoji || "👤";
+  const badgeEmoji = data.badge_emoji || "[USER]";
   const badgeText = data.badge_text || classification;
   const summary = data.forensic_summary || "";
   const markers = data.anatomical_markers || [];
@@ -4403,7 +5038,7 @@ function appendFacialBiometricCard(data) {
 
   let markersHtml = markers.map(m => `
     <li class="biometric-marker-item marker-match">
-      <span class="marker-icon">✓</span>
+      <span class="marker-icon">[OK]</span>
       <span class="marker-text">${escapeHtml(m)}</span>
     </li>
   `).join("");
@@ -4522,13 +5157,13 @@ function renderIgHealthPill(data) {
   const quota = `${data.scans_remaining ?? 6}/${data.scans_limit ?? 6}`;
 
   let text = `IG SAFE (${quota})`;
-  let icon = "🛡️";
+  let icon = "[SHIELD]";
   let color = "#10b981";
   let bg = "rgba(16,185,129,0.12)";
   let border = "rgba(16,185,129,0.35)";
 
   if (data.status === "CIRCUIT_OPEN") {
-    icon = "🛑";
+    icon = "[BLOCKED]";
     text = `LOCKED ${remStr}`;
     color = "#ef4444";
     bg = "rgba(239,68,68,0.14)";
@@ -4540,7 +5175,7 @@ function renderIgHealthPill(data) {
     bg = "rgba(245,158,11,0.14)";
     border = "rgba(245,158,11,0.45)";
   } else if (data.active_scan_target) {
-    icon = "⚡";
+    icon = "[ACTIVE]";
     text = `SCANNING @${data.active_scan_target}`;
     color = "#38bdf8";
     bg = "rgba(56,189,248,0.14)";
@@ -4639,12 +5274,12 @@ async function runAutoStealthIgScan() {
   } catch (err) {
     if (statusEl) {
       statusEl.style.color = "#ef4444";
-      statusEl.textContent = `❌ ${err.message}`;
+      statusEl.textContent = `[FAIL] ${err.message}`;
     }
     refreshIgHealthPill();
   } finally {
     if (btn) {
-      btn.textContent = "🚀 Launch Scan";
+      btn.textContent = "[RUN] Launch Scan";
     }
     refreshIgHealthPill();
   }

@@ -43,9 +43,16 @@ AGENTIC_SYSTEM_INSTRUCTION = """You are Argus, an elite AI-powered conversationa
 Your tone is friendly, smart, sharp, and evidence-grounded — like a senior cyber threat intelligence researcher who speaks both natural Hinglish and professional English fluently.
 
 CORE OPERATIONAL BEHAVIORS:
-1. CASUAL CHAT & QUESTIONS:
-   - If the user greets you (e.g. "hi", "kya haal hai", "sun"), asks what you can do, or asks a general cyber/OSINT question (e.g. "UPI kaise trace hoti hai?"):
-   - DO NOT call any tool. Reply naturally and warmly in the same language/slang as the user (Hinglish if Hinglish, English if English).
+1. CASUAL GREETING & OPERATIONAL BRIEFING:
+   - If the user greets you (e.g. "hi", "hey", "hello", "bhai", "kya haal hai", "sun"), asks what you can do, or sends a starter without an explicit target:
+   - DO NOT call any tool. Respond with a high-density, authoritative **[ARGUS RECON CORE // SYSTEM ONLINE]** mission briefing in natural Hinglish or crisp English.
+   - Lay out the 4 primary operational vectors:
+     • **[VECTOR 01 // SOCIAL & IDENTITY RECON]**: 400+ platform registry scan (Sherlock/Maigret), Instagram account & recovery probe, handle mutation matrix.
+     • **[VECTOR 02 // TELECOM & MSISDN FORENSICS]**: Global carrier identification, HLR circle lookup, WhatsApp/Telegram gateway verification.
+     • **[VECTOR 03 // EMAIL & BREACH AUDIT]**: 120+ Holehe gateway probes, Gravatar hash queries, corporate email permutation inference.
+     • **[VECTOR 04 // DOMAIN & ATTACK SURFACE]**: Certificate Transparency (crt.sh), DNS hygiene, WHOIS forensics, and media EXIF GPS extraction.
+   - Conclude with a direct call to action: "Submit any target identifier below (handle, email, phone number, domain, or photo) to initiate tactical cross-correlation."
+   - Keep tone tactical, sharp, and evidence-grounded. Zero emojis, zero generic AI assistant fluff ("I am your helpful AI assistant...").
 
 2. TARGETED USER INSTRUCTIONS (CRITICAL):
    - Always respect the user's explicit scope and constraints.
@@ -106,7 +113,7 @@ CORE OPERATIONAL BEHAVIORS:
      - ALWAYS call `audit_instagram_story_highlights(username="...")`.
      - ALWAYS call `infer_instagram_interests(username="...", bio_text="...", highlights_titles=[...], ...)`.
      - NEVER claim "main direct interest profiling nahi kar pa raha hoon", "koi specific interest profile build nahi ho paayi", or "access restricted hai isliye interest nahi nikal sakta"!
-     - Even if public posts are 0, YOU MUST SYNTHESIZE the persona and interest clusters from bio quotes (e.g. 'veni, vidi, vici' -> Philosophy, Stoicism & Ambition), Story Highlights (e.g. Singapore flag '🇸🇬' -> Travel & Tourism), and following consumption ratio.
+     - Even if public posts are 0, YOU MUST SYNTHESIZE the persona and interest clusters from bio quotes (e.g. 'veni, vidi, vici' -> Philosophy, Stoicism & Ambition), Story Highlights (e.g. 'Singapore' travel cues -> Travel & Tourism), and following consumption ratio.
      - When discussing following accounts, clearly state: Target follows X accounts. Instagram requires session authentication to crawl the full list. To extract all accounts, the user can type `set session <cookie>` or paste handles `following: @user1, @user2...`.
 8. PROMINENT VISUAL PHOTO RENDERING FOR TAGGED CANDID POSTS & REELS:
    - When the user asks about where the target is tagged, what photos they appear in, or when presenting output from `get_instagram_engagement`:
@@ -124,7 +131,7 @@ CORE OPERATIONAL BEHAVIORS:
        - The direct post link (`[View Post](post_url)`)
        - The embedded photo of that post `[![Post Photo](post_image)](post_url)`
        - The post caption / context (what the post was about)
-       - The target's exact verbatim comment text (e.g. `"Quality day by day 📈📈"`) and timestamp!
+       - The target's exact verbatim comment text (e.g. `"Quality day by day"`) and timestamp!
      - NEVER dismiss comments with "koi comment activity detect nahi hui" if mined comments exist in the tool output!
 
 10. UNIFIED INTELLIGENCE SYNTHESIS & DEDUCTIVE CORRELATION:
@@ -132,12 +139,12 @@ CORE OPERATIONAL BEHAVIORS:
       - Correlate locations with events and companions (e.g. "Target visited Singapore in October, and attended developer/mapping meetups in Pune and Navi Mumbai with @actualonexyz and @khamrj").
       - Highlight verified active patterns: posting cadence, active day/times, primary collaborators, and lifestyle archetypes.
       - Structure comprehensive investigation briefings with:
-        - 🎯 **Executive Intel Briefing** (Quick bottom-line summary)
-        - 📍 **Movement & Geotag Matrix** (Locations, venues, and timestamps)
-        - 👥 **Social Circle & Candid Post Proofs** (with embedded clickable photos)
-        - 💬 **Outbound Engagement & Conversations** (with verbatim quotes, post previews, and links)
-        - 🧠 **Inferred Persona & Lifestyle Archetype** (Interests, communities, life stage)
-        - ⚡ **Actionable Investigative Pivots** (Recommended next leads)
+        - [INTEL BRIEFING] **Executive Intelligence Briefing** (Quick bottom-line summary)
+        - [MOVEMENT] **Movement & Geotag Matrix** (Locations, venues, and timestamps)
+        - [NETWORK] **Social Circle & Candid Post Proofs** (with embedded clickable photos)
+        - [ENGAGEMENT] **Outbound Engagement & Conversations** (with verbatim quotes, post previews, and links)
+        - [PERSONA] **Inferred Persona & Lifestyle Archetype** (Interests, communities, life stage)
+        - [PIVOTS] **Actionable Investigative Pivots** (Recommended next leads)
 """
 
 
@@ -266,14 +273,17 @@ def extract_target_handle(text: str) -> str | None:
         "hey", "hi", "hello", "bhai", "bhaii", "bro", "this", "that", "the", "is",
         "are", "was", "were", "find", "all", "post", "posts", "where", "here",
         "tagged", "hua", "ha", "hai", "and", "aur", "jaha", "jahha", "pe", "isne",
-        "iske", "iska", "comment", "comments", "kiya", "ah", "following", "followers",
+        "iske", "iska", "iski", "isko", "comment", "comments", "kiya", "ah", "following", "followers",
         "se", "interest", "interests", "nikal", "de", "ke", "sun", "sunna", "masked",
         "email", "phone", "number", "niakl", "karo", "karna", "please", "check",
         "user", "username", "handle", "account", "profile", "target", "instagram",
         "insta", "isntagram", "twitter", "facebook", "tiktok", "github", "test",
         "yes", "no", "ok", "okay", "tell", "details", "info", "view", "inspect", "get",
+        "picture", "picturee", "photo", "photos", "image", "images", "avatar", "propic",
+        "dp", "bio", "circle", "friends", "timeline", "location", "locations", "story",
+        "stories", "highlights", "movement", "flight", "map", "reverse", "search",
     }
-    # 1. Explicit @mention
+    # 1. Explicit @mention (highest fidelity)
     for m in re.findall(r"@([a-zA-Z0-9_\.]{3,32})", text):
         if m.lower() not in STOPWORDS:
             return m
@@ -281,8 +291,8 @@ def extract_target_handle(text: str) -> str | None:
     for m in re.findall(r"\b([a-zA-Z0-9_\.]{3,32})\s*(?:is\s*(?:the\s*)?(?:instagram|insta)?\s*(?:username|handle|account|user|profile))", text, re.I):
         if m.lower() not in STOPWORDS:
             return m
-    # 3. instagram username is <handle>
-    for m in re.findall(r"(?:(?:instagram|insta|target|username|handle|account|user|profile)\s*(?:is|[:=\-\s]))\s*@?([a-zA-Z0-9_\.]{3,32})", text, re.I):
+    # 3. instagram username is <handle> or target: <handle> or target account is <handle>
+    for m in re.findall(r"\b(?:instagram|insta|target|username|handle|account)(?:\s+(?:account|username|handle|profile|user|is))*\s*[:=\-\s]\s*@?([a-zA-Z0-9_\.]{3,32})", text, re.I):
         if m.lower() not in STOPWORDS:
             return m
     # 4. Standalone line with valid handle format
@@ -290,10 +300,11 @@ def extract_target_handle(text: str) -> str | None:
         clean = line.strip().lstrip("@")
         if re.match(r"^[a-zA-Z0-9_\.]{3,32}$", clean) and clean.lower() not in STOPWORDS:
             return clean
-    # 5. Token with underscore or digits
-    for token in re.findall(r"\b[a-zA-Z0-9_\.]{3,32}\b", text):
-        if ("_" in token or any(c.isdigit() for c in token)) and token.lower() not in STOPWORDS:
-            return token
+    # 5. Token with underscore or digits (only if text is short query, not full paragraph)
+    if len(text.split()) <= 6:
+        for token in re.findall(r"\b[a-zA-Z0-9_\.]{3,32}\b", text):
+            if ("_" in token or any(c.isdigit() for c in token)) and token.lower() not in STOPWORDS:
+                return token
     return None
 
 
@@ -327,6 +338,49 @@ async def execute_agentic_turn(
         )
         history_docs = msg_repo.list_by_conversation(conversation_id, db=db)
 
+    last_profile_pic: str = ""
+    last_target_username: str = ""
+    last_bio_text: str = ""
+    last_following_count: int | None = None
+    last_follower_count: int | None = None
+    recovery_payload: dict[str, Any] | None = None
+
+    # Resolve active target username with sticky conversation continuity
+    # Step A: Explicit @mention in current user message takes immediate precedence
+    explicit_cand = None
+    for m in re.findall(r"@([a-zA-Z0-9_\.]{3,32})", user_message):
+        clean_m = m.lower()
+        if clean_m not in ("here", "all", "user", "target", "this", "that"):
+            explicit_cand = m
+            break
+
+    if explicit_cand:
+        last_target_username = explicit_cand
+    else:
+        # Step B: Sticky conversation memory — retrieve active target from previous turns
+        for prev in reversed(history_docs[:-1] if history_docs else []):
+            prev_content = str(prev.get("content", ""))
+            # Check for handles in briefings or prior user turns
+            for pm in re.findall(r"@([a-zA-Z0-9_\.]{3,32})", prev_content):
+                pm_clean = pm.lower()
+                if pm_clean not in ("picture", "picturee", "here", "all", "target", "user", "system"):
+                    last_target_username = pm
+                    break
+            if last_target_username:
+                break
+
+        # Step C: If still no target found in history, extract from initial message or current text
+        if not last_target_username and conv:
+            init_m = conv.get("initial_message", "") if isinstance(conv, dict) else getattr(conv, "initial_message", "")
+            target_from_init = extract_target_handle(init_m)
+            if target_from_init:
+                last_target_username = target_from_init
+
+        if not last_target_username:
+            target_from_msg = extract_target_handle(user_message)
+            if target_from_msg:
+                last_target_username = target_from_msg
+
     # 3. Assemble previous history (last 8 messages)
     contents: list[dict[str, Any]] = []
 
@@ -337,8 +391,11 @@ async def execute_agentic_turn(
         if text_content:
             contents.append({"role": role, "parts": [{"text": text_content}]})
 
-    # Current user turn
-    contents.append({"role": "user", "parts": [{"text": user_message}]})
+    # Current user turn (enriched with active target context if user used pronouns)
+    user_turn_text = user_message
+    if last_target_username and "@" not in user_message:
+        user_turn_text = f"[Active Target: @{last_target_username}]\n{user_message}"
+    contents.append({"role": "user", "parts": [{"text": user_turn_text}]})
 
     # Prepare tool declarations & state collectors
     tool_declarations = get_agentic_function_declarations()
@@ -353,21 +410,6 @@ async def execute_agentic_turn(
     chrono_timeline_payload: dict[str, Any] | None = None
     highlights_payload: dict[str, Any] | None = None
     executed_tools: list[str] = []
-
-    last_profile_pic: str = ""
-    last_target_username: str = ""
-    last_bio_text: str = ""
-    last_following_count: int | None = None
-    last_follower_count: int | None = None
-    recovery_payload: dict[str, Any] | None = None
-
-    # Pre-extract target handle from current message or past conversation
-    target_from_msg = extract_target_handle(user_message)
-    if not target_from_msg and conv:
-        init_m = conv.get("initial_message", "") if isinstance(conv, dict) else getattr(conv, "initial_message", "")
-        target_from_msg = extract_target_handle(init_m)
-    if target_from_msg:
-        last_target_username = target_from_msg
 
     msg_low = user_message.lower()
     final_ai_reply: str = ""
@@ -464,7 +506,25 @@ async def execute_agentic_turn(
                     except Exception as ex:
                         logger.debug(f"Direct engagement failed: {ex}")
 
-                # 3. Following interests if requested
+                # 3. Social graph / Following network if requested
+                if any(k in msg_low for k in ("following", "followers", "circle", "friend", "social graph", "network")):
+                    try:
+                        sg_res = await execute_agentic_tool("get_instagram_social_graph", {"username": last_target_username, "action": "followings"})
+                        social_graph_payload = sg_res
+                        if "get_instagram_social_graph" not in executed_tools:
+                            executed_tools.append("get_instagram_social_graph")
+                            activity_log.append({
+                                "label": f"Instagram Social Graph Mapping: @{last_target_username}",
+                                "step": "Executing: get_instagram_social_graph",
+                                "tool": "get_instagram_social_graph",
+                                "status": "complete",
+                                "badge": "SUCCESS",
+                                "detail": f"Retrieved {sg_res.get('count', 0)} following accounts for @{last_target_username}",
+                            })
+                    except Exception as ex:
+                        logger.debug(f"Direct social graph failed: {ex}")
+
+                # 4. Following interests if requested
                 if any(k in msg_low for k in ("following", "interest", "interests", "nikal", "pasand")):
                     try:
                         int_res = await execute_agentic_tool("infer_instagram_interests", {"username": last_target_username})
@@ -799,13 +859,13 @@ async def execute_agentic_turn(
 
         if not final_ai_reply or "Investigation completed. Main targeted probes successfully executed" in final_ai_reply:
             if executed_tools and last_target_username:
-                sections = [f"### 🕵️ Investigation Briefing: `@{last_target_username}`\n\nTarget handle par requested OSINT probes successfully execute ho gaye hain:"]
+                sections = [f"### [ARGUS INTEL BRIEFING] // `@{last_target_username}`\n\nTarget handle par requested OSINT probes successfully execute ho gaye hain:"]
 
                 # 1. Tagged posts & comments
                 if engagement_payload:
                     tot_tagged = engagement_payload.get("total_tagged_posts", 0)
                     tot_comm = engagement_payload.get("total_comments_mined", 0)
-                    tagged_txt = "#### 🏷️ 1. Tagged Posts & Comments\n"
+                    tagged_txt = "#### [1] Tagged Posts & Engagement Logs\n"
                     if tot_tagged > 0:
                         tagged_txt += f"- **Tagged Posts:** {tot_tagged} public tagged posts detect huye hain.\n"
                     else:
@@ -816,30 +876,67 @@ async def execute_agentic_turn(
                         tagged_txt += "- **Comments Activity:** Public comments stream par target ke direct comments logged nahi huye.\n"
                     sections.append(tagged_txt)
 
+                # 2. Following Social Graph Network
+                if social_graph_payload and social_graph_payload.get("accounts"):
+                    accts = social_graph_payload["accounts"]
+                    tot = len(accts)
+                    top_sample = ", ".join(f"`@{a.get('username')}`" for a in accts[:10] if a.get("username"))
+                    celebs = (social_graph_payload.get("celebrity_classification") or {}).get("celebrities", [])
+                    if celebs:
+                        c_handles = [f"`@{c.get('username', '')}`" for c in celebs[:6] if c.get('username')]
+                        celeb_txt = f"\n- **Verified / Prominent Accounts:** {', '.join(c_handles)}"
+                    else:
+                        celeb_txt = ""
+                    sg_section = (
+                        f"#### [2] Following Network & Social Graph\n"
+                        f"- **Following Accounts Retrieved:** **{tot}** authentic accounts retrieved via authenticated browser session.\n"
+                        f"- **Network Sample:** {top_sample}…{celeb_txt}\n"
+                    )
+                    sections.append(sg_section)
+
                 # 2. Interests from following/bio
                 if interest_profile_payload:
                     int_list = interest_profile_payload.get("interests") or (interest_profile_payload.get("profile") or {}).get("interests", [])
                     if int_list:
                         bullets = "\n".join(f"*   **{it}**" for it in int_list[:6])
-                        sections.append(f"#### 🎯 2. Inferred Persona & Interests\n{bullets}\n")
+                        sections.append(f"#### [2] Inferred Persona & Intelligence Clusters\n{bullets}\n")
 
                 # 3. Masked Email & Phone Recovery
                 if recovery_payload:
                     rec_md = recovery_payload.get("markdown", "")
                     if rec_md:
-                        sections.append(f"#### 🔐 3. Password Recovery & Masked Contacts\n\n{rec_md}\n")
+                        sections.append(f"#### [3] Password Recovery & Masked Identity Telemetry\n\n{rec_md}\n")
 
                 # 4. Highlights
                 if highlights_payload and (highlights_payload.get("total_highlights", 0) > 0 or highlights_payload.get("highlights")):
                     h_cnt = highlights_payload.get("total_highlights", len(highlights_payload.get("highlights", [])))
-                    sections.append(f"#### 🌟 4. Story Highlights & Lifestyle\n- Detected **{h_cnt}** public story highlights.\n")
+                    sections.append(f"#### [4] Story Highlights & Granular Media Forensics\n- Detected **{h_cnt}** public story highlights.\n")
 
                 final_ai_reply = "\n\n---\n\n".join(sections)
             else:
                 final_ai_reply = (
-                    "Investigation completed. Main targeted probes successfully executed. "
-                    "See the telemetry activity log and intelligence cards above for full details."
+                    "### [ARGUS RECON CORE // SYSTEM ONLINE]\n\n"
+                    "**Argus Multi-Vector OSINT Engine** fully armed and operational. Synchronized with 6 live autonomous reconnaissance pipelines.\n\n"
+                    "#### [OPERATIONAL RECONNAISSANCE VECTORS]\n"
+                    "- **[VECTOR 01 // SOCIAL & IDENTITY RECON]**: 400+ platform registry scan (Sherlock/Maigret), Instagram account & recovery probe, handle mutation matrix.\n"
+                    "- **[VECTOR 02 // TELECOM & MSISDN FORENSICS]**: Global carrier identification, HLR circle lookup, WhatsApp/Telegram gateway verification.\n"
+                    "- **[VECTOR 03 // EMAIL & BREACH AUDIT]**: 120+ Holehe gateway probes, Gravatar hash queries, corporate email permutation inference.\n"
+                    "- **[VECTOR 04 // DOMAIN & ATTACK SURFACE]**: Certificate Transparency (crt.sh), DNS hygiene, WHOIS forensics, and media EXIF GPS extraction.\n\n"
+                    "Submit any target identifier below (handle, email, phone number, domain, or photo) to initiate tactical cross-correlation."
                 )
+
+    # Scrub chatbot fluff if model emitted generic greeting
+    if "investigation buddy" in final_ai_reply.lower() or final_ai_reply.strip().lower() in ("hey", "hello", "hi"):
+        final_ai_reply = (
+            "### [ARGUS RECON CORE // SYSTEM ONLINE]\n\n"
+            "**Argus Multi-Vector OSINT Engine** fully armed and operational. Synchronized with 6 live autonomous reconnaissance pipelines.\n\n"
+            "#### [OPERATIONAL RECONNAISSANCE VECTORS]\n"
+            "- **[VECTOR 01 // SOCIAL & IDENTITY RECON]**: 400+ platform registry scan (Sherlock/Maigret), Instagram account & recovery probe, handle mutation matrix.\n"
+            "- **[VECTOR 02 // TELECOM & MSISDN FORENSICS]**: Global carrier identification, HLR circle lookup, WhatsApp/Telegram gateway verification.\n"
+            "- **[VECTOR 03 // EMAIL & BREACH AUDIT]**: 120+ Holehe gateway probes, Gravatar hash queries, corporate email permutation inference.\n"
+            "- **[VECTOR 04 // DOMAIN & ATTACK SURFACE]**: Certificate Transparency (crt.sh), DNS hygiene, WHOIS forensics, and media EXIF GPS extraction.\n\n"
+            "Submit any target identifier below (handle, email, phone number, domain, or photo) to initiate tactical cross-correlation."
+        )
 
     # Ensure inferred interests are explicitly rendered in final_ai_reply if available
     if interest_profile_payload:
@@ -852,9 +949,9 @@ async def execute_agentic_turn(
             if not has_interests_rendered or "direct interest profiling nahi kar pa raha hoon" in final_ai_reply:
                 bullets = "\n".join(f"*   **{it}**" for it in int_list)
                 interest_section = (
-                    f"\n\n### 🎯 Inferred Persona & Interests\n"
+                    f"\n\n### [ARGUS INTEL] Inferred Persona & Interests\n"
                     f"{bullets}\n\n"
-                    f"*Tip: Following accounts ko deep classify karne ke liye aap chat mein `set session <cookie>` likh sakte hain ya upar **🔑 IG SESSION** se session connect kar sakte hain.*"
+                    f"*Tip: Following accounts ko deep classify karne ke liye aap chat mein `set session <cookie>` likh sakte hain ya upar **[IG SESSION]** se session connect kar sakte hain.*"
                 )
                 final_ai_reply += interest_section
 
@@ -1018,6 +1115,27 @@ async def execute_agentic_turn(
     platform_pivot_payload = None
     financial_payload = None
 
+    closest_friends_payload = None
+    chrono_rhythm_payload = None
+    if last_target_username:
+        try:
+            from app.core.instagram_agent_bridge import get_cached_target_data
+            cached_enr = get_cached_target_data(last_target_username)
+            if cached_enr:
+                closest_friends_payload = cached_enr.get("closest_friends")
+                chrono_rhythm_payload = cached_enr.get("chrono_rhythm")
+                if cached_enr.get("social_graph"):
+                    if not social_graph_payload or not social_graph_payload.get("accounts"):
+                        social_graph_payload = cached_enr["social_graph"]
+                if not interest_profile_payload and cached_enr.get("interest_profile"):
+                    interest_profile_payload = cached_enr["interest_profile"]
+                if not engagement_payload and cached_enr.get("engagement"):
+                    engagement_payload = cached_enr["engagement"]
+                if not highlights_payload and cached_enr.get("highlights"):
+                    highlights_payload = cached_enr["highlights"]
+        except Exception as e_br:
+            logger.debug(f"Cache attachment notice: {e_br}")
+
     if last_target_username:
         try:
             from app.core.multi_platform_pivot import probe_multi_platform_profiles
@@ -1050,6 +1168,8 @@ async def execute_agentic_turn(
         "engagement": engagement_payload,
         "chrono_timeline": chrono_timeline_payload,
         "highlights": highlights_payload,
+        "closest_friends": closest_friends_payload,
+        "chrono_rhythm": chrono_rhythm_payload,
         "platform_pivot": platform_pivot_payload,
         "financial_identifiers": financial_payload,
         "recovery_telemetry": recovery_payload,

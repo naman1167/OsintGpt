@@ -633,6 +633,10 @@ async def start_conversation(
         if agentic_res.get("recovery_telemetry"):
             res["recovery_telemetry"] = agentic_res["recovery_telemetry"]
             state.last_recovery_telemetry = agentic_res["recovery_telemetry"]
+        if agentic_res.get("closest_friends"):
+            res["closest_friends"] = agentic_res["closest_friends"]
+        if agentic_res.get("chrono_rhythm"):
+            res["chrono_rhythm"] = agentic_res["chrono_rhythm"]
         if agentic_res.get("handle_mutations"):
             res["handle_mutations"] = agentic_res["handle_mutations"]
             state.last_handle_mutations = agentic_res["handle_mutations"]
@@ -1208,6 +1212,10 @@ async def send_user_message(
     if agentic_res.get("recovery_telemetry"):
         res["recovery_telemetry"] = agentic_res["recovery_telemetry"]
         state.last_recovery_telemetry = agentic_res["recovery_telemetry"]
+    if agentic_res.get("closest_friends"):
+        res["closest_friends"] = agentic_res["closest_friends"]
+    if agentic_res.get("chrono_rhythm"):
+        res["chrono_rhythm"] = agentic_res["chrono_rhythm"]
     return res
 
 

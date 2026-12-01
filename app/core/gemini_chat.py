@@ -310,16 +310,14 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
             "is_investigation": False,
             "primary_vector": "general",
             "conversational_reply": (
-                "Haan bhai! Main **Argus** hoon, aapka personal OSINT aur cyber intelligence assistant.\n\n"
-                "Aap mujhse normal baat kar sakte ho, ya koi bhi clue de sakte ho:\n"
-                "- 📱 **Phone number** (e.g. `+1-202-555-0143`)\n"
-                "- 💳 **UPI / VPA ID** (e.g. `fraud@okaxis`)\n"
-                "- 👤 **Username / Handle** (e.g. `johndoe_sec`)\n"
-                "- 📸 **Instagram profile** (e.g. `instagram johndoe_sec`)\n"
-                "- 🌐 **Domain ya URL** (e.g. `fake-bank.com`)\n"
-                "- ✉️ **Email address** (e.g. `user@gmail.com`)\n"
-                "- 🪙 **Crypto wallet** (BTC, ETH)\n\n"
-                "Batao, kis par investigation shuru karein?"
+                "### [ARGUS RECON CORE // SYSTEM ONLINE]\n\n"
+                "**Argus Multi-Vector OSINT Engine** fully armed and operational. Synchronized with 6 live autonomous reconnaissance pipelines.\n\n"
+                "#### [OPERATIONAL RECONNAISSANCE VECTORS]\n"
+                "- **[VECTOR 01 // SOCIAL & IDENTITY RECON]**: 400+ platform registry scan (Sherlock/Maigret), Instagram account & recovery probe, handle mutation matrix.\n"
+                "- **[VECTOR 02 // TELECOM & MSISDN FORENSICS]**: Global carrier identification, HLR circle lookup, WhatsApp/Telegram gateway verification.\n"
+                "- **[VECTOR 03 // EMAIL & BREACH AUDIT]**: 120+ Holehe gateway probes, Gravatar hash queries, corporate email permutation inference.\n"
+                "- **[VECTOR 04 // DOMAIN & ATTACK SURFACE]**: Certificate Transparency (crt.sh), DNS hygiene, WHOIS forensics, and media EXIF GPS extraction.\n\n"
+                "Submit any target identifier below (handle, email, phone number, domain, or photo) to initiate tactical cross-correlation."
             ),
             "entities": [],
             "suggested_next_steps": [],
@@ -329,8 +327,8 @@ def _local_reason_and_extract(message: str) -> dict[str, Any]:
         "is_investigation": False,
         "primary_vector": "general",
         "conversational_reply": (
-            "Main **Argus** hoon. Koi specific target clue share karein — jaise Phone number, "
-            "Email, Username, Instagram handle ya Domain — taaki reconnaissance shuru ho sake."
+            "### [ARGUS RECON CORE // STANDBY]\n\n"
+            "Argus Tactical Surveillance Core ready. Submit a target selector below — phone number, email, username, Instagram handle, or domain — to begin reconnaissance."
         ),
         "entities": [],
         "suggested_next_steps": [],

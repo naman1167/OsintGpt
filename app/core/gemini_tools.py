@@ -516,6 +516,49 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
         if tool_name == "inspect_instagram_account":
             username = str(args.get("username", "")).strip().lstrip("@")
             action = str(args.get("action", "info")).strip().lower()
+
+            # Attempt Playwright stealth session bridge first
+            try:
+                from app.core.instagram_agent_bridge import get_or_collect_target_data
+                enriched = await get_or_collect_target_data(username)
+                if enriched and enriched.get("profile"):
+                    prof = enriched["profile"]
+                    fn = prof.get("full_name") or username
+                    flw = prof.get("follower_count", 0)
+                    flg = prof.get("following_count", 0)
+                    pic_url = prof.get("profile_pic_url_hd") or prof.get("profile_pic_url") or ""
+                    bio = prof.get("biography") or "None"
+                    is_priv = "🔒 Private" if prof.get("is_private") else "🌐 Public"
+                    md = (
+                        f"### ℹ️ Instagram Profile Intelligence: `@{username}`\n\n"
+                        f"| Field | Value |\n"
+                        f"|---|---|\n"
+                        f"| **Username** | `@{username}` |\n"
+                        f"| **Full Name** | {fn} |\n"
+                        f"| **Followers** | {flw:,} |\n"
+                        f"| **Following** | {flg:,} |\n"
+                        f"| **Account Privacy** | {is_priv} |\n"
+                        f"| **Biography** | {bio} |\n"
+                        f"| **Profile URL** | [instagram.com/{username}](https://www.instagram.com/{username}/) |\n\n"
+                    )
+                    return {
+                        "tool": tool_name,
+                        "status": "success",
+                        "username": username,
+                        "action": action,
+                        "profile_pic_url": pic_url,
+                        "output": {
+                            "status": "success",
+                            "markdown": md,
+                            "data": prof,
+                            "profile_pic_url": pic_url,
+                            "follower_count": flw,
+                            "following_count": flg,
+                        },
+                    }
+            except Exception as ex:
+                logger.debug(f"[GeminiTools] Bridge inspect fallback: {ex}")
+
             from app.tools.adapters.osintgram_adapter import OsintgramAdapter
             adapter = OsintgramAdapter()
             result = await adapter.execute_action(username, action)
@@ -782,20 +825,55 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
             if action not in ("followings", "followers"):
                 return {"tool": tool_name, "status": "error", "error": f"Invalid action '{action}'. Use 'followings' or 'followers'."}
 
-            from app.tools.adapters.osintgram_adapter import OsintgramAdapter
-            adapter = OsintgramAdapter()
-            graph_result = await adapter.execute_action(username, action)
-            accounts = graph_result.get("accounts", [])
+            accounts: list[dict[str, Any]] = []
+            source_used = "none"
+            markdown_out = ""
+
+            # Check Playwright session bridge first
+            try:
+                from app.core.instagram_agent_bridge import get_or_collect_target_data
+                enriched = await get_or_collect_target_data(username)
+                if enriched and enriched.get("social_graph"):
+                    sg = enriched["social_graph"]
+                    accounts = sg.get("accounts", []) if action == "followings" else sg.get("followers", [])
+                    if accounts:
+                        source_used = "playwright_session"
+                        count = len(accounts)
+                        label = "Following" if action == "followings" else "Followers"
+                        rows = []
+                        for a in accounts[:30]:
+                            fn = f" ({a['full_name']})" if a.get("full_name") else ""
+                            ver = " ✅" if a.get("is_verified") else ""
+                            rows.append(f"- `@{a['username']}`{fn}{ver}")
+                        account_rows = "\n".join(rows)
+                        if count > 30:
+                            account_rows += f"\n*…and {count - 30} more accounts.*"
+                        markdown_out = (
+                            f"### ➡️ Instagram {label} Network: `@{username}`\n\n"
+                            f"**Total {label} Retrieved via Session:** **{count}**\n\n"
+                            f"{account_rows}\n\n"
+                            f"*Source: Playwright Chromium Session Bridge*"
+                        )
+            except Exception as ex:
+                logger.debug(f"[GeminiTools] Bridge social graph fallback: {ex}")
+
+            if not accounts:
+                from app.tools.adapters.osintgram_adapter import OsintgramAdapter
+                adapter = OsintgramAdapter()
+                graph_result = await adapter.execute_action(username, action)
+                accounts = graph_result.get("accounts", [])
+                source_used = graph_result.get("source", "none")
+                markdown_out = graph_result.get("markdown", "")
 
             result_payload: dict[str, Any] = {
                 "tool": tool_name,
-                "status": graph_result.get("status", "partial"),
+                "status": "success" if accounts else "partial",
                 "username": username,
                 "action": action,
-                "count": graph_result.get("count", 0),
+                "count": len(accounts),
                 "accounts": accounts,
-                "markdown": graph_result.get("markdown", ""),
-                "source": graph_result.get("source", "none"),
+                "markdown": markdown_out,
+                "source": source_used,
             }
 
             if detect_celebrities and accounts:
@@ -825,6 +903,18 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
             comments_sample = args.get("comments_sample") or []
             highlights_titles = args.get("highlights_titles") or []
             highlights_interests = args.get("highlights_interests") or []
+
+            # Check cached bridge data if following list was empty
+            if not following_list_raw:
+                try:
+                    from app.core.instagram_agent_bridge import get_cached_target_data
+                    cached_enr = get_cached_target_data(username)
+                    if cached_enr and cached_enr.get("social_graph"):
+                        following_list_raw = cached_enr["social_graph"].get("accounts", [])
+                    if cached_enr and not bio_text and cached_enr.get("profile"):
+                        bio_text = cached_enr["profile"].get("biography", "")
+                except Exception:
+                    pass
 
             # Convert plain string list → account dicts (no follower counts, but enables celebrity matching)
             following_dicts: list[dict[str, Any]] = []
@@ -866,6 +956,31 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
             engagement_type = str(args.get("engagement_type", "all")).strip().lower()
             if engagement_type not in ("all", "tagged", "comments", "likes"):
                 engagement_type = "all"
+
+            # Check Playwright bridge first
+            try:
+                from app.core.instagram_agent_bridge import get_or_collect_target_data
+                enriched = await get_or_collect_target_data(username)
+                if enriched and enriched.get("engagement"):
+                    eng = enriched["engagement"]
+                    return {
+                        "tool": tool_name,
+                        "status": "success",
+                        "username": username,
+                        "engagement_type": engagement_type,
+                        "tagged_analysis": eng.get("tagged_analysis", {}),
+                        "comments_analysis": eng.get("comments_analysis", {}),
+                        "likes_metrics": eng.get("likes_metrics", {}),
+                        "summary": eng.get("summary", {}),
+                        "markdown": eng.get("markdown", ""),
+                        "tagged_posts": eng.get("tagged_posts", []),
+                        "mined_comments": eng.get("mined_comments", []),
+                        "ledger": eng.get("ledger", {}),
+                        "closest_friends": enriched.get("closest_friends", []),
+                        "chrono_rhythm": enriched.get("chrono_rhythm", {}),
+                    }
+            except Exception as ex:
+                logger.debug(f"[GeminiTools] Bridge engagement fallback: {ex}")
 
             from app.tools.adapters.osintgram_adapter import OsintgramAdapter
             adapter = OsintgramAdapter()
@@ -910,6 +1025,29 @@ async def execute_agentic_tool(tool_name: str, args: dict[str, Any]) -> dict[str
 
         elif tool_name == "audit_instagram_story_highlights":
             username = str(args.get("username", "")).strip().lstrip("@")
+
+            # Check bridge first
+            try:
+                from app.core.instagram_agent_bridge import get_or_collect_target_data
+                enriched = await get_or_collect_target_data(username)
+                if enriched and enriched.get("highlights"):
+                    hl = enriched["highlights"]
+                    return {
+                        "tool": tool_name,
+                        "status": "success",
+                        "username": username,
+                        "total_highlights": hl.get("total_highlights", 0),
+                        "total_story_items": hl.get("total_story_items", 0),
+                        "highlights": hl.get("highlights", []),
+                        "story_items": hl.get("story_items", []),
+                        "tagged_companions": hl.get("tagged_companions", []),
+                        "visited_locations": hl.get("visited_locations", []),
+                        "soundtracks": hl.get("soundtracks", []),
+                        "inferred_interests": hl.get("inferred_interests", []),
+                        "markdown": hl.get("markdown", ""),
+                    }
+            except Exception as ex:
+                logger.debug(f"[GeminiTools] Bridge highlights fallback: {ex}")
 
             from app.tools.adapters.osintgram_adapter import OsintgramAdapter
             adapter = OsintgramAdapter()

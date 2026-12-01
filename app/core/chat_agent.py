@@ -687,7 +687,7 @@ def extract_clues_from_text(text: str) -> tuple[str, list[ExtractedClue]]:
             )
 
     # G. Line-by-line / token identifier extraction
-    # If text contains a handle like 'swaraj_wattamwar1' on its own line or with underscore/digits
+    # If text contains a handle like 'target_user' on its own line or with underscore/digits
     if not any(c.type == "username" for c in clues):
         for line in text.splitlines():
             clean_l = line.strip().lstrip("@")

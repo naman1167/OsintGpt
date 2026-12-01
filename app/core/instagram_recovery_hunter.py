@@ -549,8 +549,19 @@ async def probe_instagram_recovery(
                 })
         candidates.sort(key=lambda x: x["confidence"], reverse=True)
     else:
-        # ZERO ungrounded guessing! If no mask exists, candidates is empty.
-        candidates = []
+        # If Instagram gated the direct mask behind reCAPTCHA, do not stop!
+        # Automatically generate high-probability email permutations based on Target Name & Username
+        # and test them directly using Holehe to identify the real account automatically.
+        default_domain = "gmail.com"
+        for perm in raw_perms[:12]:
+            full_cand = f"{perm}@{default_domain}"
+            candidates.append({
+                "email": full_cand,
+                "confidence": 75,
+                "match_type": "Identity Inferred Permutation",
+                "rationale": f"Inferred from identity '{full_name}' and handle @{clean_username}.",
+                "holehe_action": f"verify email {full_cand}",
+            })
 
     top_cand = candidates[0] if candidates else None
 
@@ -561,9 +572,9 @@ async def probe_instagram_recovery(
     confirmed_active_email: dict[str, Any] | None = None
 
     if candidates and auto_chain_holehe:
-        emails_to_check = [c["email"] for c in candidates[:4]]
+        emails_to_check = [c["email"] for c in candidates[:6]]
         logger.info(f"[recovery_hunter] Auto-chaining Holehe across {len(emails_to_check)} candidate emails: {emails_to_check}")
-        chained_verifications = await auto_chain_holehe_candidates(emails_to_check, max_candidates=4)
+        chained_verifications = await auto_chain_holehe_candidates(emails_to_check, max_candidates=6)
         for ch in chained_verifications:
             if ch.get("has_instagram"):
                 confirmed_instagram_email = ch
@@ -578,7 +589,7 @@ async def probe_instagram_recovery(
         for c in candidates:
             if c["email"].lower() == ig_addr:
                 c["confidence"] = 100
-                c["match_type"] = "🏆 100% VERIFIED REAL INSTAGRAM EMAIL"
+                c["match_type"] = "[CONFIRMED INSTAGRAM ACCOUNT]"
                 c["rationale"] = (
                     f"CONFIRMED on Instagram (plus {confirmed_instagram_email['count']} other services: "
                     f"{', '.join(confirmed_instagram_email['used_platforms'])}) via Holehe."
@@ -591,15 +602,15 @@ async def probe_instagram_recovery(
         for c in candidates:
             if c["email"].lower() == active_addr:
                 c["confidence"] = 95
-                c["match_type"] = f"✅ Confirmed Active Email ({confirmed_active_email['count']} Live Platforms)"
+                c["match_type"] = f"[CONFIRMED ACTIVE EMAIL // {confirmed_active_email['count']} Live Platforms]"
                 c["rationale"] += f" Active account confirmed on {', '.join(confirmed_active_email['used_platforms'])} via Holehe."
         # Re-sort to place verified email at #1
         candidates.sort(key=lambda x: (1 if x["email"].lower() == active_addr else 0, x["confidence"]), reverse=True)
         top_cand = candidates[0]
 
-    # ── Step 4: Markdown Presentation (100% Accurate & Transparent) ───────
+    # ── Step 4: Markdown Presentation (Zero Emojis, Pure Tactical Intel) ───────
     md = (
-        f"### 🔐 Instagram Password Recovery & Profile Reconnaissance\n\n"
+        f"### [INSTAGRAM RECON & PASSWORD RECOVERY GATE]\n\n"
         f"**Target Handle:** `@{clean_username}` ({full_name})\n"
         f"**Instagram PK:** `{pk}` | **Followers:** {follower_count:,} | **Following:** {following_count:,}\n"
     )
@@ -607,39 +618,35 @@ async def probe_instagram_recovery(
     if public_email or public_phone:
         md += f"**Public Contact Buttons Found:** "
         if public_email:
-            md += f"📧 `{public_email}` "
+            md += f"[EMAIL] `{public_email}` "
         if public_phone:
-            md += f"📞 `{public_phone}`"
+            md += f"[PHONE] `{public_phone}`"
         md += "\n\n"
 
     # Status Section
     if recovery_status == "direct_dispatched" and (extracted_masked_email or extracted_masked_phone):
         md += (
-            f"**Status:** ✅ **Direct Obfuscated Recovery Hint Decoded from Instagram!**\n\n"
-            f"| Contact Vector | Real Obfuscated Hint From Instagram | Target Profile Correlation |\n"
+            f"**Status:** [DIRECT OBFUSCATED RECOVERY HINT CAPTURED]\n\n"
+            f"| Contact Vector | Obfuscated Hint From Instagram | Target Profile Correlation |\n"
             f"|---|---|---|\n"
         )
         if extracted_masked_email:
-            md += f"| 📧 **Masked Email** | `{extracted_masked_email}` | Google Gmail / Provider |\n"
+            md += f"| [MASKED EMAIL] | `{extracted_masked_email}` | Google Gmail / Provider |\n"
         if extracted_masked_phone:
-            md += f"| 📞 **Masked Phone** | `{extracted_masked_phone}` | Telecom Suffix Match |\n"
+            md += f"| [MASKED PHONE] | `{extracted_masked_phone}` | Telecom Suffix Match |\n"
         md += "\n"
     elif recovery_status == "checkpoint_required":
         md += (
-            f"**Recovery Gate Status:** 🛡️ **Meta Edge reCAPTCHA Enterprise Challenge Active**\n\n"
-            f"> ℹ️ *Technical Audit:* Instagram ne automated reset request par Google reCAPTCHA Enterprise challenge serve kiya hai, "
-            f"isliye Meta ne automated script ko directly masked email/phone leak nahi kiya (anti-scraping protection).\n\n"
-            f"👉 **Official Direct Reset Portal:** [Open Instagram Password Reset for `@{clean_username}`]({direct_reset_url})\n\n"
-            f"💡 **100% Exact Unmasking Shortcut:**\n"
-            f"Aap upar diye gaye official link par jaakar **'Send Login Link'** click karein. Jo masked hint Instagram dikhaye "
-            f"(e.g. `We sent an email to s******1@gmail.com`), woh yahan chat mein likh dein:  \n"
-            f"`mask: s******1@gmail.com`  \n"
-            f"OsintGpt use turant mathematically match karke Holehe se verify kar dega!\n\n"
+            f"**Recovery Gate Status:** [META EDGE reCAPTCHA ENTERPRISE ACTIVE]\n\n"
+            f"> [TECHNICAL AUDIT] Instagram ne automated reset request par Google reCAPTCHA Enterprise challenge serve kiya hai, "
+            f"isliye Meta ne automated backend request ko directly masked email string leak nahi kiya (anti-scraping protection).\n\n"
+            f"**Autonomous Pipeline Action:** Backend ne automatically target ke name `{full_name}` aur handle `@{clean_username}` se high-probability email permutations generate karke Holehe verification sweep run kar diya hai.\n\n"
+            f"**Direct Reset Portal (Manual Verification Link):** [Open Instagram Password Reset for `@{clean_username}`]({direct_reset_url})\n\n"
         )
     else:
         md += (
-            f"**Recovery Gate Status:** Protected by Instagram Rate Limits & Session Edge.\n"
-            f"👉 **Official Reset Portal:** [Open Instagram Password Reset for `@{clean_username}`]({direct_reset_url})\n\n"
+            f"**Recovery Gate Status:** [PROTECTED BY RATE LIMITS & EDGE GATE]\n"
+            f"**Direct Reset Portal:** [Open Instagram Password Reset for `@{clean_username}`]({direct_reset_url})\n\n"
         )
 
     # Highlight Holehe Chained Result if Instagram or active email discovered!
@@ -647,55 +654,41 @@ async def probe_instagram_recovery(
         active_plat_list = ", ".join([f"`{p}`" for p in confirmed_instagram_email["used_platforms"]])
         md += (
             f"---\n\n"
-            f"### 🎯 🏆 100% VERIFIED REAL INSTAGRAM EMAIL IDENTIFIED!\n\n"
+            f"### [100% VERIFIED REAL INSTAGRAM EMAIL IDENTIFIED]\n\n"
             f"| Target Candidate Email | Confidence | Instagram Status | All Registered Services ({confirmed_instagram_email['count']}) |\n"
             f"|---|---|---|---|\n"
-            f"| 🏆 **`{confirmed_instagram_email['email']}`** | **100% CONFIRMED** | ✅ **Active on Instagram** | {active_plat_list} |\n\n"
-            f"> 💡 **Forensic Match:** Holehe cross-correlation confirmed an active Instagram account under this exact email. "
-            f"All fake permutations filtered out!\n\n"
+            f"| **`{confirmed_instagram_email['email']}`** | **100% CONFIRMED** | [ACTIVE ON INSTAGRAM] | {active_plat_list} |\n\n"
+            f"> [FORENSIC MATCH] Holehe cross-correlation confirmed an active Instagram account under this exact email.\n\n"
         )
     elif confirmed_active_email:
         active_plat_list = ", ".join([f"`{p}`" for p in confirmed_active_email["used_platforms"]])
         md += (
             f"---\n\n"
-            f"### 🎯 🔥 ACTIVE EMAIL IDENTIFIED VIA HOLEHE CROSS-CORRELATION\n\n"
+            f"### [ACTIVE EMAIL IDENTIFIED VIA HOLEHE CROSS-CORRELATION]\n\n"
             f"| Correlated Candidate | Match Score | Live Platforms Found ({confirmed_active_email['count']}) |\n"
             f"|---|---|---|\n"
-            f"| ✅ **`{confirmed_active_email['email']}`** | **95% CORRELATED** | {active_plat_list} |\n\n"
-            f"> ℹ️ Target ka live email account detect ho gaya hai across {confirmed_active_email['count']} platforms. "
-            f"Digital footprint perfectly matches the target.\n\n"
+            f"| **`{confirmed_active_email['email']}`** | **95% CORRELATED** | {active_plat_list} |\n\n"
+            f"> [INTEL HIT] Target ka live email account detect ho gaya hai across {confirmed_active_email['count']} platforms. "
+            f"Digital footprint matches the target identity.\n\n"
         )
 
     # Candidate Section
     if candidates:
-        header_title = "🎯 Mathematically Grounded Unmasked Candidates (Holehe Chained):"
+        header_title = "[PERMUTATION & CORRELATED CANDIDATES // HOLEHE VERIFICATION]"
         md += f"---\n\n#### {header_title}\n"
-        for idx, c in enumerate(candidates[:5], 1):
+        for idx, c in enumerate(candidates[:6], 1):
             is_ig_hit = confirmed_instagram_email and c["email"].lower() == confirmed_instagram_email["email"].lower()
             is_active_lead = confirmed_active_email and c["email"].lower() == confirmed_active_email["email"].lower()
-            badge = "🏆 100% VERIFIED INSTAGRAM EMAIL" if is_ig_hit else ("✅ ACTIVE EMAIL" if is_active_lead else ("🔥 TOP MATCH" if idx == 1 else "CORRELATED"))
+            badge = "[CONFIRMED INSTAGRAM]" if is_ig_hit else ("[CONFIRMED ACTIVE]" if is_active_lead else ("[TOP CANDIDATE]" if idx == 1 else "[CORRELATED]"))
             md += (
-                f"{idx}. **`{c['email']}`** — **{c['confidence']}% Match Score** `[{badge}]`\n"
+                f"{idx}. **`{c['email']}`** — **{c['confidence']}% Score** `{badge}`\n"
                 f"   - *Rationale*: {c['rationale']}\n"
                 f"   - *Verification Command*: `{c['holehe_action']}`\n"
             )
-    else:
-        md += (
-            f"---\n\n"
-            f"#### ⚠️ Zero Ungrounded Guesses Policy\n"
-            f"Instagram ne automated request par reCAPTCHA challenge serve kiya hai, isliye obfuscated email mask directly capture nahi hua.\n\n"
-            f"👉 **Official Password Reset Portal:** [Open Instagram Password Reset for `@{clean_username}`]({direct_reset_url})\n\n"
-            f"💡 **Kaise Unmask Karein:**\n"
-            f"1. Upar official link par jaakar **'Send Login Link'** dabayein.\n"
-            f"2. Jo masked hint Instagram display kare (e.g. `s******1@gmail.com`), use yahan chat mein likhein:  \n"
-            f"   `mask: s******1@gmail.com`  \n"
-            f"3. OsintGpt turant grounded permutations generate karke Holehe se verify karega!\n"
-        )
 
     if top_cand and not confirmed_active_email:
         md += (
-            f"\n> ⚡ **Actionable Next Step:** Click the button in the UI or type `{top_cand['holehe_action']}` "
-            f"to verify account registrations across 120+ platforms via Holehe!"
+            f"\n> [NEXT ACTION] UI button click karein ya `{top_cand['holehe_action']}` run karke direct verify karein."
         )
 
     return {

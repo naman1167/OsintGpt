@@ -7,34 +7,62 @@
   <meta name="description" content="Argus: AI-powered public-source OSINT investigation assistant. Submit clues in natural language and receive evidence-backed reports.">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
-  <link rel="stylesheet" href="/static/css/chat.css?v=5.4">
-  <link rel="stylesheet" href="/static/css/redesign.css?v=5.4">
+  <link rel="stylesheet" href="/static/css/chat.css?v=7.4">
+  <link rel="stylesheet" href="/static/css/redesign.css?v=7.4">
   <script>
     (function() {
-      const savedTheme = localStorage.getItem("og_theme");
-      if (savedTheme === "light") {
-        document.documentElement.setAttribute("data-theme", "light");
-      }
+      // Enforce permanent dark mode
+      localStorage.setItem("og_theme", "dark");
+      document.documentElement.removeAttribute("data-theme");
     })();
   </script>
 </head>
 <body>
 
+<!-- ── Cinematic Argus Owl Video Preloader ────────────────────────── -->
+<div id="argus-preloader" class="argus-preloader" aria-hidden="false">
+  <audio id="preloader-audio" src="/static/audio/argus-flight-sfx.mp3" preload="auto"></audio>
+  <div class="preloader-video-wrapper">
+    <div class="preloader-crosshair preloader-crosshair-tl"></div>
+    <div class="preloader-crosshair preloader-crosshair-tr"></div>
+    <div class="preloader-crosshair preloader-crosshair-bl"></div>
+    <div class="preloader-crosshair preloader-crosshair-br"></div>
+    
+    <video id="preloader-video" class="preloader-video" autoplay muted playsinline preload="auto">
+      <source src="/static/video/argus-preloader-optimized.mp4" type="video/mp4">
+      <source src="/static/video/argus-preloader.mp4" type="video/mp4">
+    </video>
+    
+    <div class="preloader-telemetry-hud">
+      <div class="preloader-hud-left">
+        <span class="hud-tag">[ ARGUS OSINT ENGINE // v1.0 ]</span>
+        <span class="hud-status" id="preloader-hud-status">CALIBRATING TACTICAL CYBER RECON MATRIX...</span>
+      </div>
+      <div class="preloader-hud-right">
+        <button type="button" id="preloader-sound-btn" class="preloader-sound-btn" onclick="togglePreloaderAudio(event)" title="Toggle Flight Audio">[ 🔊 SFX: ACTIVE ]</button>
+        <button type="button" class="preloader-skip-btn" onclick="dismissArgusPreloader()">[ SKIP &gt;&gt; ]</button>
+      </div>
+    </div>
+    
+    <div class="preloader-progress-bar">
+      <div class="preloader-progress-fill" id="preloader-video-fill"></div>
+    </div>
+  </div>
+</div>
+
 <div class="app-shell">
 
   <!-- ── Header ─────────────────────────────────────────── -->
   <header class="app-header" role="banner">
-    <div style="display:flex;align-items:center;gap:0.65rem;">
+    <div style="display:flex;align-items:center;gap:0.75rem;">
       <button class="btn-icon sidebar-toggle-btn" id="sidebar-toggle-btn" title="Toggle Investigation History" onclick="toggleSidebar()" aria-label="Toggle Investigation History">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="6" x2="21" y2="6"/><line x1="3" y1="12" x2="21" y2="12"/><line x1="3" y1="18" x2="21" y2="18"/></svg>
       </button>
-      <a href="/chat" class="app-header-logo" aria-label="Argus Home">
-        <div class="logo-icon" aria-hidden="true">AR</div>
-        <div>
-          <div class="logo-wordmark">Argus</div>
-          <div class="logo-tagline">Intelligence Engine</div>
+      <a href="/chat" class="app-header-logo" aria-label="Argus Home" title="Argus OSINT Engine">
+        <div class="logo-emblem-wrap">
+          <img src="/static/img/argus-owl-icon.png" alt="Argus Owl" class="header-logo-owl">
         </div>
       </a>
     </div>
@@ -42,7 +70,7 @@
     <!-- Status indicator -->
     <div class="header-status" role="status" aria-live="polite">
       <div class="status-dot" id="status-dot" aria-hidden="true"></div>
-      <span id="header-status-label">READY</span>
+      <span id="header-status-label">SYSTEM READY</span>
     </div>
 
     <!-- Streamlined Header Actions -->
@@ -51,23 +79,18 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
         <span>Dossier</span>
       </button>
-      <button class="btn-ig-session-pill" id="ig-health-pill" title="Instagram Account Health & Anti-Ban Cooldown Timer" onclick="openInstagramSessionModal()" aria-label="IG Account Health" style="background:rgba(16,185,129,0.12);border-color:rgba(16,185,129,0.35);color:#10b981;">
-        <span id="ig-health-dot">🛡️</span>
-        <span id="ig-health-label">IG SAFE (6/6)</span>
+      <button class="btn-ig-session-pill" id="ig-health-pill" title="Instagram Account Health & Anti-Ban Cooldown Timer" onclick="openInstagramSessionModal()" aria-label="IG Account Health">
+        <span class="tactical-status-indicator" id="ig-health-dot"></span>
+        <span id="ig-health-label">IG SEC (6/6)</span>
       </button>
       <button class="btn-ig-session-pill" id="ig-session-btn" title="Safe Browser-Side Instagram Collector & Session Bridge" onclick="openInstagramSessionModal()" aria-label="Safe Instagram Collector">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
         <span>Safe IG</span>
       </button>
-      <button class="btn-icon hub-toggle-btn" id="hub-toggle-btn" title="Toggle Intel Hub" onclick="toggleReconHub()" aria-label="Toggle Recon Hub">
+      <!-- Panel Toggle Switch -->
+      <button class="btn-icon hub-toggle-btn active" id="hub-toggle-btn" title="Toggle Intel Hub Drawer" onclick="toggleReconHub()" aria-label="Toggle Intel Panel">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="15" y1="3" x2="15" y2="21"/></svg>
-        <span>Hub</span>
-      </button>
-      <button class="btn-icon theme-toggle-btn" id="theme-toggle-btn" title="Switch Theme" onclick="toggleTheme()" aria-label="Toggle Theme">
-        <span id="theme-toggle-icon" style="display:inline-flex;">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
-        </span>
-        <span id="theme-toggle-label">Light</span>
+        <span id="hub-toggle-btn-label">[ ⌖ HIDE INTEL ]</span>
       </button>
       <button class="btn-icon btn-stop-header" id="stop-btn" title="Stop active prompt" aria-label="Stop active prompt" style="display:none;">
         <svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><rect x="6" y="6" width="12" height="12" rx="2"/></svg>
@@ -86,7 +109,7 @@
   <div class="app-workspace-container" id="workspace-container">
 
     <!-- ── Left Sidebar: Persistent Chat History (ChatGPT/Antigravity style) ── -->
-    <aside class="chat-sidebar" id="chat-sidebar" aria-label="Investigation History">
+    <aside class="chat-sidebar collapsed" id="chat-sidebar" aria-label="Investigation History">
       <div class="sidebar-header">
         <div class="sidebar-header-top">
           <span class="sidebar-brand-label">// PAST INVESTIGATIONS</span>
@@ -115,11 +138,71 @@
       <!-- Left Column: Conversation Stream & Composer -->
       <div class="chat-main">
 
+        <!-- Tactical Telemetry HUD Strip -->
+        <div class="tactical-hud-strip" id="tactical-hud-strip" role="region" aria-label="Tactical Status HUD">
+          <div class="hud-strip-left">
+            <div class="hud-pill hud-status-armed">
+              <span class="hud-dot pulse-amber"></span>
+              <span class="hud-code">CORE ARMED // v1.0.4</span>
+            </div>
+            <div class="hud-metric">
+              <span class="hud-label">SENSORS:</span>
+              <span class="hud-val">400+ REGISTRIES</span>
+            </div>
+            <div class="hud-metric">
+              <span class="hud-label">GATEWAYS:</span>
+              <span class="hud-val">120+ HOLEHE</span>
+            </div>
+          </div>
+          <div class="hud-strip-right">
+            <div class="hud-metric">
+              <span class="hud-label">SECTOR:</span>
+              <span class="hud-val">GLOBAL OSINT</span>
+            </div>
+            <div class="hud-pill hud-mode-stealth">
+              <span class="hud-code">[STEALTH ACTIVE]</span>
+            </div>
+          </div>
+        </div>
+
         <!-- Message stream -->
         <div class="message-stream" id="message-stream" aria-label="Conversation" aria-live="polite">
 
           <!-- Clean Minimal Welcome Launchpad -->
           <div class="welcome-state" id="welcome-state" role="region" aria-label="Welcome">
+
+            <!-- Animated Perched Sentinel Owl with Blinking Cybernetic Eyes -->
+            <div class="sentinel-perched-owl" id="sentinel-perched-owl" aria-hidden="true">
+              <div class="sentinel-owl-chassis">
+                <img src="/static/img/argus-perched-owl.png" alt="" class="sentinel-owl-asset">
+                
+                <!-- Left Cybernetic Eye Socket -->
+                <div class="sentinel-eye-socket eye-socket-left">
+                  <div class="sentinel-ocular-lens">
+                    <img src="/static/img/argus-eye-left.png" alt="" class="sentinel-eyeball-img">
+                    <div class="sentinel-reticle-scan"></div>
+                    <div class="sentinel-ocular-glow"></div>
+                  </div>
+                  <div class="sentinel-eyelid eyelid-upper"></div>
+                  <div class="sentinel-eyelid eyelid-lower"></div>
+                </div>
+
+                <!-- Right Cybernetic Eye Socket -->
+                <div class="sentinel-eye-socket eye-socket-right">
+                  <div class="sentinel-ocular-lens">
+                    <img src="/static/img/argus-eye-right.png" alt="" class="sentinel-eyeball-img">
+                    <div class="sentinel-reticle-scan"></div>
+                    <div class="sentinel-ocular-glow"></div>
+                  </div>
+                  <div class="sentinel-eyelid eyelid-upper"></div>
+                  <div class="sentinel-eyelid eyelid-lower"></div>
+                </div>
+
+                <!-- Arc Reactor Core Glow -->
+                <div class="sentinel-arc-core"></div>
+              </div>
+            </div>
+
             <div class="hero-badge-pill">
               <span class="hero-badge-dot" aria-hidden="true"></span>
               <span>ARGUS · MULTI-ENGINE RECONNAISSANCE</span>
@@ -496,28 +579,28 @@
             <p class="hub-card-sub">Export publication-grade, self-contained dossiers with embedded styling, brand cards, and post photos:</p>
             <div class="dossier-export-grid" style="display:flex;flex-direction:column;gap:0.75rem;margin-top:1rem;">
               <button class="btn-dossier-action btn-dossier-html" onclick="exportReport('html')">
-                <span class="dossier-icon">🌐</span>
+                <span class="dossier-tag-pill">[HTML]</span>
                 <div class="dossier-desc">
                   <div class="dossier-title">Download Full HTML Dossier (PDF-Ready)</div>
                   <div class="dossier-sub">Self-contained file with embedded photos, brand cards & print stylesheets</div>
                 </div>
               </button>
               <button class="btn-dossier-action btn-dossier-pdf" onclick="openPrintPreview()">
-                <span class="dossier-icon">🖨️</span>
+                <span class="dossier-tag-pill">[PDF]</span>
                 <div class="dossier-desc">
                   <div class="dossier-title">Print to PDF Directly</div>
                   <div class="dossier-sub">Opens print preview optimized for standard A4/Letter PDF export</div>
                 </div>
               </button>
               <button class="btn-dossier-action btn-dossier-md" onclick="exportReport('markdown')">
-                <span class="dossier-icon">📄</span>
+                <span class="dossier-tag-pill">[MARKDOWN]</span>
                 <div class="dossier-desc">
                   <div class="dossier-title">Export Markdown Dossier</div>
                   <div class="dossier-sub">Standard GitHub-flavored markdown with direct image references</div>
                 </div>
               </button>
               <button class="btn-dossier-action btn-dossier-json" onclick="exportReport('json')">
-                <span class="dossier-icon">📊</span>
+                <span class="dossier-tag-pill">[JSON]</span>
                 <div class="dossier-desc">
                   <div class="dossier-title">Export Raw JSON Evidence</div>
                   <div class="dossier-sub">Complete programmatic telemetry schema for SIEM / MISP ingestion</div>
@@ -1438,33 +1521,10 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.2/dist/chart.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/d3@7"></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.12.5/dist/gsap.min.js"></script>
 <script src="/static/js/marked.min.js?v=3.8"></script>
-<script src="/static/js/chat.js?v=5.5"></script>
+<script src="/static/js/chat.js?v=7.4"></script>
 <script>
-  const OG_SUN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>';
-  const OG_MOON_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>';
-
-  function applyTheme(theme) {
-    const icon = document.getElementById("theme-toggle-icon");
-    const label = document.getElementById("theme-toggle-label");
-    if (theme === "light") {
-      document.documentElement.setAttribute("data-theme", "light");
-      if (icon) icon.innerHTML = OG_MOON_SVG;
-      if (label) label.textContent = "Dark";
-      localStorage.setItem("og_theme", "light");
-    } else {
-      document.documentElement.removeAttribute("data-theme");
-      if (icon) icon.innerHTML = OG_SUN_SVG;
-      if (label) label.textContent = "Light";
-      localStorage.setItem("og_theme", "dark");
-    }
-  }
-
-  function toggleTheme() {
-    const isLight = document.documentElement.getAttribute("data-theme") === "light";
-    applyTheme(isLight ? "dark" : "light");
-  }
-
   function syncIntelTabIndicator() {
     const activeBtn = document.querySelector(".intel-tab-btn.active");
     const indicator = document.getElementById("intel-tab-indicator");
@@ -1474,16 +1534,14 @@
   }
 
   document.addEventListener("DOMContentLoaded", function() {
-    const saved = localStorage.getItem("og_theme");
-    if (saved === "light") {
-      applyTheme("light");
-    } else {
-      applyTheme("dark");
-    }
+    document.documentElement.removeAttribute("data-theme");
+    localStorage.setItem("og_theme", "dark");
     if (window.innerWidth <= 900) {
       const sb = document.getElementById("chat-sidebar");
       if (sb) sb.classList.add("collapsed");
     }
+    requestAnimationFrame(syncIntelTabIndicator);
+  });
     requestAnimationFrame(syncIntelTabIndicator);
   });
 
@@ -1514,13 +1572,42 @@
 
   function toggleReconHub(forceOpen) {
     const hub = document.getElementById("recon-hub");
+    const layout = document.querySelector(".chat-layout");
+    const toggleBtn = document.getElementById("hub-toggle-btn") || document.getElementById("recon-hub-toggle");
+    const toggleLabel = document.getElementById("hub-toggle-btn-label") || document.getElementById("recon-toggle-text");
     if (!hub) return;
+
+    let shouldCollapse;
     if (typeof forceOpen === "boolean") {
-      hub.classList.toggle("mobile-open", forceOpen);
+      shouldCollapse = !forceOpen;
     } else {
-      hub.classList.toggle("mobile-open");
+      shouldCollapse = !hub.classList.contains("is-collapsed");
     }
-    requestAnimationFrame(syncIntelTabIndicator);
+
+    if (shouldCollapse) {
+      hub.classList.add("is-collapsed");
+      hub.classList.remove("mobile-open");
+      if (layout) layout.classList.add("hub-collapsed");
+      if (toggleLabel) toggleLabel.textContent = "[ ⌖ SHOW INTEL ]";
+      if (toggleBtn) {
+        toggleBtn.classList.remove("active");
+        toggleBtn.classList.add("active-collapsed");
+      }
+      localStorage.setItem("argus_intel_hub_collapsed", "true");
+    } else {
+      hub.classList.remove("is-collapsed");
+      hub.classList.add("mobile-open");
+      if (layout) layout.classList.remove("hub-collapsed");
+      if (toggleLabel) toggleLabel.textContent = "[ ⌖ HIDE INTEL ]";
+      if (toggleBtn) {
+        toggleBtn.classList.add("active");
+        toggleBtn.classList.remove("active-collapsed");
+      }
+      localStorage.setItem("argus_intel_hub_collapsed", "false");
+    }
+    if (typeof syncIntelTabIndicator === "function") {
+      requestAnimationFrame(syncIntelTabIndicator);
+    }
   }
 
   document.addEventListener("keydown", function(e) {

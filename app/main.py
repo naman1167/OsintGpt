@@ -69,6 +69,8 @@ async def security_and_workspace_middleware(request: Request, call_next) -> Resp
     if should_set_cookie:
         set_workspace_cookie_on_response(request, response, ws_id)
     apply_security_headers(response)
+    if request.url.path.startswith("/static/"):
+        response.headers["Cache-Control"] = "no-cache, must-revalidate"
     return response
 
 # Serve static assets
